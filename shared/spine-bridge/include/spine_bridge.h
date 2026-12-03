@@ -45,6 +45,8 @@ int sb_take_completions(SBDrawable *drawable);
 
 void sb_update(SBDrawable *drawable, float delta);
 void sb_setup_slots(SBDrawable *drawable);
+// Return to the original skeleton and physics pose, retaining slot visibility.
+void sb_rewind(SBDrawable *drawable);
 
 int sb_slot_count(SBDrawable *drawable);
 const char *sb_slot_name(SBDrawable *drawable, int index);

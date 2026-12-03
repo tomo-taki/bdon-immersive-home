@@ -67,8 +67,6 @@ bool D3DContext::init(std::string& errorOut) {
 
     // --- Compile shaders ---
     std::string err;
-    ID3DBlob* skyVSb = compile(kHlslSky, nullptr, "VSMain", "vs_5_0", err);
-    ID3DBlob* skyPSb = compile(kHlslSky, nullptr, "PSMain", "ps_5_0", err);
     ID3DBlob* roomVSb = compile(kHlslRoom, kHlslCommon, "VSMain", "vs_5_0", err);
     ID3DBlob* roomCutb = compile(kHlslRoom, kHlslCommon, "PSCutout", "ps_5_0", err);
     ID3DBlob* roomTrb = compile(kHlslRoom, kHlslCommon, "PSTransparent", "ps_5_0", err);
@@ -76,7 +74,7 @@ bool D3DContext::init(std::string& errorOut) {
     ID3DBlob* spinePSb = compile(kHlslSpine, kHlslCommon, "PSMain", "ps_5_0", err);
     ID3DBlob* blitVSb = compile(kHlslBlit, nullptr, "VSMain", "vs_5_0", err);
     ID3DBlob* blitPSb = compile(kHlslBlit, nullptr, "PSMain", "ps_5_0", err);
-    if (!skyVSb || !skyPSb || !roomVSb || !roomCutb || !roomTrb || !spineVSb || !spinePSb || !blitVSb || !blitPSb) {
+    if (!roomVSb || !roomCutb || !roomTrb || !spineVSb || !spinePSb || !blitVSb || !blitPSb) {
         errorOut = "shader compile failed: " + err;
         return false;
     }
@@ -87,7 +85,6 @@ bool D3DContext::init(std::string& errorOut) {
     auto ps = [&](ID3DBlob* b, ID3D11PixelShader** out) {
         device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, out);
     };
-    vs(skyVSb, &skyVS); ps(skyPSb, &skyPS);
     vs(roomVSb, &roomVS); ps(roomCutb, &roomCutoutPS); ps(roomTrb, &roomTransparentPS);
     vs(spineVSb, &spineVS); ps(spinePSb, &spinePS);
     vs(blitVSb, &blitVS); ps(blitPSb, &blitPS);
@@ -96,8 +93,9 @@ bool D3DContext::init(std::string& errorOut) {
     D3D11_INPUT_ELEMENT_DESC roomIL[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT, 0, offsetof(RoomVertex, cutoff), D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    device->CreateInputLayout(roomIL, 2, roomVSb->GetBufferPointer(), roomVSb->GetBufferSize(), &roomLayout);
+    device->CreateInputLayout(roomIL, (UINT)std::size(roomIL), roomVSb->GetBufferPointer(), roomVSb->GetBufferSize(), &roomLayout);
 
     // SBVertex: x,y (pos), u,v, r,g,b,a (light), dr,dg,db (dark) -> offsets 0,8,16,32.
     D3D11_INPUT_ELEMENT_DESC spineIL[] = {
@@ -108,7 +106,7 @@ bool D3DContext::init(std::string& errorOut) {
     };
     device->CreateInputLayout(spineIL, 4, spineVSb->GetBufferPointer(), spineVSb->GetBufferSize(), &spineLayout);
 
-    skyVSb->Release(); skyPSb->Release(); roomVSb->Release(); roomCutb->Release(); roomTrb->Release();
+    roomVSb->Release(); roomCutb->Release(); roomTrb->Release();
     spineVSb->Release(); spinePSb->Release(); blitVSb->Release(); blitPSb->Release();
 
     // Uniform cbuffer.
@@ -135,7 +133,15 @@ bool D3DContext::init(std::string& errorOut) {
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;         // matches setCullMode(.none)
     rd.FrontCounterClockwise = TRUE;
-    device->CreateRasterizerState(&rd, &rasterNoCull);
+    if (FAILED(device->CreateRasterizerState(&rd, &rasterNoCull))) {
+        errorOut = "Cannot create the double-sided rasterizer";
+        return false;
+    }
+    rd.CullMode = D3D11_CULL_BACK;
+    if (FAILED(device->CreateRasterizerState(&rd, &rasterCullBack))) {
+        errorOut = "Cannot create the single-sided rasterizer";
+        return false;
+    }
 
     // Blend states. All premultiplied; alpha channel matches the Metal setup.
     // D3D11 allows no *_COLOR factor on alpha (CreateBlendState fails), so
@@ -174,7 +180,6 @@ bool D3DContext::init(std::string& errorOut) {
         s.MaxAnisotropy = 1;
         device->CreateSamplerState(&s, out);
     };
-    sampler(true, true, D3D11_FILTER_MIN_MAG_MIP_LINEAR, &roomSampler);
     sampler(false, false, D3D11_FILTER_MIN_MAG_MIP_LINEAR, &spineSampler);
     sampler(false, false, D3D11_FILTER_MIN_MAG_MIP_POINT, &nearestSampler);
 
@@ -193,12 +198,12 @@ ID3D11BlendState* D3DContext::spineBlend(int mode) const {
 template <class T> static void safeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
 void D3DContext::shutdown() {
-    safeRelease(skyVS); safeRelease(skyPS); safeRelease(roomVS); safeRelease(roomCutoutPS);
+    safeRelease(roomVS); safeRelease(roomCutoutPS);
     safeRelease(roomTransparentPS); safeRelease(roomLayout); safeRelease(spineVS); safeRelease(spinePS);
     safeRelease(spineLayout); safeRelease(blitVS); safeRelease(blitPS); safeRelease(uniforms);
     safeRelease(depthWrite); safeRelease(depthTest); safeRelease(noDepth); safeRelease(rasterNoCull);
     safeRelease(blendNone); safeRelease(blendPremul); safeRelease(blendAdd); safeRelease(blendMultiply);
-    safeRelease(blendScreen); safeRelease(roomSampler); safeRelease(spineSampler); safeRelease(nearestSampler);
+    safeRelease(blendScreen); safeRelease(rasterCullBack); safeRelease(spineSampler); safeRelease(nearestSampler);
     safeRelease(ctx); safeRelease(device);
 }
 
@@ -334,21 +339,14 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     dc->RSSetState(c.rasterNoCull);
 
     dc->OMSetRenderTargets(1, &t.colorRTV, t.depthDSV);
-    float clear[4] = {0, 0, 0, 1};
+    // EmbScene/Spot uses transparent black behind the room.
+    constexpr float clear[4] = {};
     dc->ClearRenderTargetView(t.colorRTV, clear);
     dc->ClearDepthStencilView(t.depthDSV, D3D11_CLEAR_DEPTH, 1.0f, 0);
 
     float noBlend[4] = {0, 0, 0, 0};
-    dc->PSSetSamplers(0, 1, &c.roomSampler);
 
-    // 1. Sky (no depth, no vertex buffer -- SV_VertexID triangle).
-    dc->IASetInputLayout(nullptr);
     dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    dc->OMSetDepthStencilState(c.noDepth, 0);
-    dc->OMSetBlendState(c.blendNone, noBlend, 0xffffffff);
-    dc->VSSetShader(c.skyVS, nullptr, 0);
-    dc->PSSetShader(c.skyPS, nullptr, 0);
-    dc->Draw(3, 0);
 
     // 2. Opaque room (depth write, alpha cutout).
     UINT stride = sizeof(RoomVertex), offset = 0;
@@ -362,7 +360,9 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     setUniforms(c, viewProjection, Mat4::identity());
     dc->VSSetConstantBuffers(0, 1, &c.uniforms);
     for (const auto& mesh : stage.room.meshes) {
-        if (mesh.transparent) continue;
+        if (mesh.transparent) { continue; }
+        dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
+        dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
         dc->PSSetShaderResources(0, 1, &stage.roomTextures[mesh.texture]);
         dc->DrawIndexed((UINT)mesh.indexCount, (UINT)mesh.firstIndex, 0);
     }
@@ -397,18 +397,20 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     for (const auto& it : items) {
         if (it.kind == Kind::Card) {
             const RoomMesh& mesh = stage.room.meshes[it.index];
+            dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
+            dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
             dc->IASetInputLayout(c.roomLayout);
             dc->IASetVertexBuffers(0, 1, &stage.roomVB, &stride, &offset);
             dc->IASetIndexBuffer(stage.roomIB, DXGI_FORMAT_R32_UINT, 0);
             dc->VSSetShader(c.roomVS, nullptr, 0);
             dc->PSSetShader(c.roomTransparentPS, nullptr, 0);
-            dc->PSSetSamplers(0, 1, &c.roomSampler);
             dc->OMSetBlendState(c.blendPremul, noBlend, 0xffffffff);
             setUniforms(c, viewProjection, Mat4::identity());
             dc->VSSetConstantBuffers(0, 1, &c.uniforms);
             dc->PSSetShaderResources(0, 1, &stage.roomTextures[mesh.texture]);
             dc->DrawIndexed((UINT)mesh.indexCount, (UINT)mesh.firstIndex, 0);
         } else {
+            dc->RSSetState(c.rasterNoCull);
             Resident& r = stage.residents[it.index];
             const SBVertex* verts = nullptr; const uint32_t* idx = nullptr; const SBCommand* cmds = nullptr;
             int vc = 0, ic = 0, cc = 0;
@@ -453,6 +455,8 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
             vb->Release(); ib->Release();
         }
     }
+
+    dc->RSSetState(c.rasterNoCull);
 
     // Resolve MSAA -> single-sample.
     dc->ResolveSubresource(t.resolved, 0, t.colorMSAA, 0, DXGI_FORMAT_B8G8R8A8_UNORM);

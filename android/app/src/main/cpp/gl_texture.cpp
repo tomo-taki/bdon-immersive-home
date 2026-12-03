@@ -95,11 +95,29 @@ GLuint createTexture(const uint8_t* rgba, int w, int h, bool mipmapped) {
     return tex;
 }
 
-GLuint texFromBytes(const uint8_t* bytes, int byteCount, bool mipmapped) {
-    std::vector<uint8_t> rgba;
-    int w = 0, h = 0;
-    if (!decodePremultiplied(bytes, byteCount, rgba, w, h)) return 0;
-    return createTexture(rgba.data(), w, h, mipmapped);
+GLuint roomTexture(const RoomImageBlob& image, const RoomSampler& sampler, RoomAlpha alpha) {
+    int w = 0, h = 0, components = 0;
+    auto* pixels = stbi_load_from_memory(image.bytes.data(), static_cast<int>(image.bytes.size()), &w, &h, &components, 4);
+    if (!pixels) {
+        return 0;
+    }
+
+    // An opaque material can use RGB even where the source image has zero alpha.
+    std::vector<uint8_t> premultiplied;
+    if (alpha != RoomAlpha::opaque) {
+        premultiplyInto(pixels, w, h, premultiplied);
+    }
+    GLuint tex = createTexture(premultiplied.empty() ? pixels : premultiplied.data(), w, h, sampler.usesMips());
+    stbi_image_free(pixels);
+    if (tex) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(sampler.min));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(sampler.mag));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, static_cast<GLint>(sampler.wrapS));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, static_cast<GLint>(sampler.wrapT));
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    return tex;
 }
 
 GLuint texFromFile(const char* path, bool mipmapped, int* outW, int* outH) {

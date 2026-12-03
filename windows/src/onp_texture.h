@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <d3d11.h>
+#include "onp_room.h"
 
 namespace onp {
 
@@ -23,8 +24,9 @@ ID3D11ShaderResourceView* createSRV(ID3D11Device* device, ID3D11DeviceContext* c
                                     const uint8_t* rgba, int w, int h, bool mipmapped);
 
 // Convenience: decode + upload from bytes.
-ID3D11ShaderResourceView* srvFromBytes(ID3D11Device* device, ID3D11DeviceContext* ctx,
-                                       const uint8_t* bytes, int byteCount, bool mipmapped);
+ID3D11ShaderResourceView* roomTexture(ID3D11Device* device, ID3D11DeviceContext* ctx,
+                                     const RoomImageBlob& image, const RoomSampler& sampler, RoomAlpha alpha);
+ID3D11SamplerState* roomSampler(ID3D11Device* device, const RoomSampler& sampler);
 
 // Convenience: decode + upload from a file path (atlas pages, sb_texture_load).
 ID3D11ShaderResourceView* srvFromFile(ID3D11Device* device, ID3D11DeviceContext* ctx,

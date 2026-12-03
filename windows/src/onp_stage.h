@@ -57,6 +57,7 @@ public:
     ID3D11Buffer* roomVB = nullptr;
     ID3D11Buffer* roomIB = nullptr;
     std::vector<ID3D11ShaderResourceView*> roomTextures;
+    std::vector<ID3D11SamplerState*> roomSamplers;
     Room room;
     SpotData data;
 

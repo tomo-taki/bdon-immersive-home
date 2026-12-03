@@ -5,8 +5,8 @@ import simd
 import SpineBridge
 
 // Draws a SpotStage the way three.js does in the WebKit build:
-//   1. sky gradient
-//   2. opaque room cards (depth write, alpha cutout 0.5)
+//   1. clear to the Spot camera background
+//   2. opaque and masked room cards, writing depth at covered samples
 //   3. transparent list, sorted like three's painterSortStable:
 //      render order (Unity sortingOrder; room cards 0) asc, then distance
 //      far -> near, then creation order. Residents test depth, never write it.
@@ -33,7 +33,7 @@ final class SpotRenderer {
 
     let device: MTLDevice
     let queue: MTLCommandQueue
-    private let sky: MTLRenderPipelineState
+    private let roomOpaque: MTLRenderPipelineState
     private let roomCutout: MTLRenderPipelineState
     private let roomTransparent: MTLRenderPipelineState
     private let spine: [MTLRenderPipelineState]     // normal, additive, multiply, screen
@@ -41,7 +41,6 @@ final class SpotRenderer {
     private let depthWrite: MTLDepthStencilState
     private let depthTest: MTLDepthStencilState
     private let noDepth: MTLDepthStencilState
-    private let roomSampler: MTLSamplerState
     private let spineSampler: MTLSamplerState
 
     private var colorMSAA: MTLTexture?
@@ -104,7 +103,7 @@ final class SpotRenderer {
         }
         spineLayout.layouts[0].stride = MemoryLayout<SBVertex>.stride
 
-        sky = try pipeline("skyVertex", "skyFragment", vertexDescriptor: nil, blend: nil)
+        roomOpaque = try pipeline("roomVertex", "roomOpaque", vertexDescriptor: roomLayout, blend: nil)
         roomCutout = try pipeline("roomVertex", "roomCutout", vertexDescriptor: roomLayout, blend: nil)
         roomTransparent = try pipeline("roomVertex", "roomTransparent", vertexDescriptor: roomLayout,
                                        blend: (.one, .oneMinusSourceAlpha, .one, .oneMinusSourceAlpha))
@@ -127,18 +126,12 @@ final class SpotRenderer {
         depthTest = depthState(write: false, test: true)
         noDepth = depthState(write: false, test: false)
 
-        func sampler(mip: Bool) -> MTLSamplerState {
-            let d = MTLSamplerDescriptor()
-            d.minFilter = .linear
-            d.magFilter = .linear
-            d.mipFilter = mip ? .linear : .notMipmapped
-            d.sAddressMode = mip ? .repeat : .clampToEdge
-            d.tAddressMode = mip ? .repeat : .clampToEdge
-            d.maxAnisotropy = 1
-            return device.makeSamplerState(descriptor: d)!
-        }
-        roomSampler = sampler(mip: true)
-        spineSampler = sampler(mip: false)
+        let sampler = MTLSamplerDescriptor()
+        sampler.minFilter = .linear
+        sampler.magFilter = .linear
+        sampler.sAddressMode = .clampToEdge
+        sampler.tAddressMode = .clampToEdge
+        spineSampler = device.makeSamplerState(descriptor: sampler)!
     }
 
     private func ensureTargets(outputWidth: Int, outputHeight: Int) -> (Int, Int) {
@@ -189,15 +182,8 @@ final class SpotRenderer {
     /// Draw `stage` seen through `camera` into `target` (a drawable or an offscreen texture).
     /// `sortViewProjection` orders the transparent layers (the camera without
     /// cursor parallax; defaults to the drawn camera).
-    /// What shows where no room surface is drawn. `.flat` skips the sky so
-    /// coverage probes can tell uncovered pixels apart (Coverage.swift).
-    enum Backdrop {
-        case sky
-        case flat(MTLClearColor)
-    }
-
     func draw(stage: SpotStage, view: Mat4, projection: Mat4, sortViewProjection: Mat4? = nil, charactersVisible: Bool,
-              backdrop: Backdrop = .sky, into target: MTLTexture, commandBuffer: MTLCommandBuffer) {
+              backdrop: MTLClearColor? = nil, into target: MTLTexture, commandBuffer: MTLCommandBuffer) {
         _ = ensureTargets(outputWidth: target.width, outputHeight: target.height)
         let viewProjection = projection * view
         let sortViewProjection = sortViewProjection ?? viewProjection
@@ -206,11 +192,8 @@ final class SpotRenderer {
         pass.colorAttachments[0].texture = colorMSAA
         pass.colorAttachments[0].resolveTexture = resolved
         pass.colorAttachments[0].loadAction = .clear
-        var clear = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-        if case .flat(let color) = backdrop {
-            clear = color
-        }
-        pass.colorAttachments[0].clearColor = clear
+        // EmbScene/Spot clears to transparent black behind the room.
+        pass.colorAttachments[0].clearColor = backdrop ?? MTLClearColor()
         pass.colorAttachments[0].storeAction = .multisampleResolve
         pass.depthAttachment.texture = depthMSAA
         pass.depthAttachment.loadAction = .clear
@@ -218,32 +201,16 @@ final class SpotRenderer {
         pass.depthAttachment.storeAction = .dontCare
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
 
-        // 1. Sky.
-        if case .sky = backdrop {
-            encoder.setRenderPipelineState(sky)
-            encoder.setDepthStencilState(noDepth)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        }
-
         // 2. Opaque room.
         var uniforms = Uniforms(viewProjection: viewProjection, model: matrix_identity_float4x4)
-        encoder.setRenderPipelineState(roomCutout)
         encoder.setDepthStencilState(depthWrite)
-        switch QA.cull {
-        case "back": encoder.setFrontFacing(.counterClockwise); encoder.setCullMode(.back)
-        case "front": encoder.setFrontFacing(.counterClockwise); encoder.setCullMode(.front)
-        default: encoder.setCullMode(.none)
-        }
         encoder.setVertexBuffer(stage.roomVertices, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-        encoder.setFragmentSamplerState(roomSampler, index: 0)
         // QA: NP_REVERSE=1 draws the opaque room back to front; any pixel that
         // changes is two surfaces sharing one depth (z-fighting).
-        let opaque = stage.room.meshes.filter { !$0.transparent }
+        let opaque = stage.room.meshes.filter { $0.alpha != .blend }
         for mesh in QA.reverse ? opaque.reversed() : opaque {
-            encoder.setFragmentTexture(stage.room.textures[mesh.texture], index: 0)
-            encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
-                                          indexBuffer: stage.roomIndices, indexBufferOffset: mesh.firstIndex * 4)
+            drawRoom(mesh, indices: stage.roomIndices, encoder: encoder)
         }
 
         // 3. Transparent list.
@@ -260,7 +227,7 @@ final class SpotRenderer {
             return c.z / c.w
         }
         var items: [(order: Int, z: Float, id: Int, item: Item)] = []
-        for (i, mesh) in stage.room.meshes.enumerated() where mesh.transparent {
+        for (i, mesh) in stage.room.meshes.enumerated() where mesh.alpha == .blend {
             items.append((0, depth(mesh.center), i, .card(mesh)))
         }
         if charactersVisible {
@@ -288,15 +255,13 @@ final class SpotRenderer {
         for entry in items {
             switch entry.item {
             case .card(let mesh):
-                encoder.setRenderPipelineState(roomTransparent)
                 encoder.setVertexBuffer(stage.roomVertices, offset: 0, index: 0)
                 uniforms.model = matrix_identity_float4x4
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-                encoder.setFragmentSamplerState(roomSampler, index: 0)
-                encoder.setFragmentTexture(stage.room.textures[mesh.texture], index: 0)
-                encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
-                                              indexBuffer: stage.roomIndices, indexBufferOffset: mesh.firstIndex * 4)
+                drawRoom(mesh, indices: stage.roomIndices, encoder: encoder)
             case .resident(let resident):
+                // Spine attachments are double-sided, including mirrored animation slots.
+                encoder.setCullMode(.none)
                 // QA: NP_NODEPTH=Name draws that resident without the room depth test.
                 let skip = QA.noDepth.contains(resident.character.name)
                 encoder.setDepthStencilState(skip ? noDepth : depthTest)
@@ -325,6 +290,29 @@ final class SpotRenderer {
         post.setFragmentTexture(source, index: 0)
         post.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         post.endEncoding()
+    }
+
+    private func drawRoom(_ mesh: RoomMesh, indices: MTLBuffer, encoder: MTLRenderCommandEncoder) {
+        switch mesh.alpha {
+        case .opaque:
+            encoder.setRenderPipelineState(roomOpaque)
+        case .mask:
+            encoder.setRenderPipelineState(roomCutout)
+            var cutoff = mesh.cutoff
+            encoder.setFragmentBytes(&cutoff, length: MemoryLayout<Float>.size, index: 0)
+        case .blend:
+            encoder.setRenderPipelineState(roomTransparent)
+        }
+        encoder.setFrontFacing(mesh.winding)
+        switch QA.cull {
+        case "back": encoder.setCullMode(.back)
+        case "front": encoder.setCullMode(.front)
+        default: encoder.setCullMode(mesh.cull)
+        }
+        encoder.setFragmentTexture(mesh.texture, index: 0)
+        encoder.setFragmentSamplerState(mesh.sampler, index: 0)
+        encoder.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                      indexBuffer: indices, indexBufferOffset: mesh.firstIndex * MemoryLayout<UInt32>.stride)
     }
 
     private func drawResident(_ resident: Resident, uniforms: inout Uniforms, encoder: MTLRenderCommandEncoder,

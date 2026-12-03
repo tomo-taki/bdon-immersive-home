@@ -1,6 +1,6 @@
 #!/bin/bash
 # The app's Spot data after exports or removals: data/spots from data/source/spot_ids.txt (build_spot.py, when the
-# list is newer than the index), then the edge zoom (cover.json) and the settings thumbnails (with and without
+# list or its builder is newer than the index), then the edge zoom (cover.json) and the settings thumbnails (with and without
 # characters) of every Spot that lacks them, both drawn by the app's own renderer. RECOVER=1 measures every cover
 # again and REBUILD_THUMBS=1 draws every thumbnail again, after a renderer or camera change.
 # Usage: tools/spots/finish_spots.sh [binary]   (default .build/release/BDONImmersiveHome, built when missing)
@@ -10,7 +10,8 @@ BIN="${1:-.build/release/BDONImmersiveHome}"
 cd "$ROOT"
 
 SPOT_IDS=data/source/spot_ids.txt
-if [ ! -f data/spots/index.json ] || [ "$SPOT_IDS" -nt data/spots/index.json ]; then
+index=data/spots/index.json
+if [[ ! -f "$index" || "$SPOT_IDS" -nt "$index" || tools/spots/build_spot.py -nt "$index" || tools/spots/studio_table.py -nt "$index" ]]; then
     python3 tools/spots/build_spot.py data/spots "$SPOT_IDS" data/source
 fi
 # Renderer: native Metal (macos/Sources/Render + shared/spine-bridge over vendor/spine-runtimes spine-c 4.2).

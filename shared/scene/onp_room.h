@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -28,15 +29,80 @@ namespace onp {
 struct RoomVertex {
     Vec3 position;
     Vec2 uv;
+    float cutoff;
 };
 
 struct RoomMesh {
     int firstIndex = 0;
     int indexCount = 0;
     bool transparent = false;
-    int texture = 0;       // index into image list
+    bool doubleSided = false;
+    int texture = 0;       // index into the room texture list
     Vec3 center;           // world-space bounds centre (transparent sort)
 };
+
+// glTF sampler values match the OpenGL ES texture parameters.
+enum class RoomFilter { nearest = 9728, linear = 9729, nearestMipNearest = 9984,
+                        linearMipNearest = 9985, nearestMipLinear = 9986, linearMipLinear = 9987 };
+enum class RoomWrap { repeat = 10497, clamp = 33071, mirror = 33648 };
+enum class RoomAlpha { opaque, mask, blend };
+enum class RoomCull { off = 0, front = 1, back = 2 };   // UnityEngine.Rendering.CullMode
+
+struct RoomSampler {
+    RoomFilter min = RoomFilter::linearMipLinear;
+    RoomFilter mag = RoomFilter::linear;
+    RoomWrap wrapS = RoomWrap::repeat;
+    RoomWrap wrapT = RoomWrap::repeat;
+
+    bool usesMips() const { return min != RoomFilter::nearest && min != RoomFilter::linear; }
+};
+
+struct RoomTexture {
+    int image;
+    int sampler;
+    RoomAlpha alpha;  // Opaque stores straight RGB; masks and blends share premultiplied RGBA.
+
+    bool operator==(const RoomTexture& b) const {
+        return image == b.image && sampler == b.sampler &&
+               (alpha == RoomAlpha::opaque) == (b.alpha == RoomAlpha::opaque);
+    }
+};
+
+struct RoomMaterial {
+    RoomAlpha mode = RoomAlpha::opaque;
+    float cutoff = 0.5f;
+    RoomCull cull = RoomCull::back;
+};
+
+inline RoomMaterial roomMaterial(const nlohmann::json& mat) {
+    const auto name = mat.value("name", std::string{});
+    auto endsWith = [&](const std::string& suffix) {
+        return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    const auto mode = mat.value("alphaMode", std::string{});
+    // Authored exports omit alphaMode for OPAQUE. Only older exports rely on names.
+    const auto extras = mat.value("extras", nlohmann::json::object());
+    const auto state = extras.find("unityRenderState");
+    const auto shader = extras.find("unityShader");
+    const bool hasState = state != extras.end() && state->is_object();
+    const bool hasShader = shader != extras.end() && shader->is_string();
+    const bool legacy = mode.empty() && !hasState && !hasShader && (endsWith("_material") || endsWith("_transparent"));
+    RoomMaterial out;
+    if (mode == "BLEND" || (legacy && endsWith("_transparent"))) {
+        out.mode = RoomAlpha::blend;
+    } else if (mode == "MASK" || (legacy && endsWith("_material"))) {
+        out.mode = RoomAlpha::mask;
+    }
+    out.cutoff = mat.value("alphaCutoff", out.cutoff);
+    if (mat.contains("doubleSided")) {
+        out.cull = mat.at("doubleSided").get<bool>() ? RoomCull::off : RoomCull::back;
+    } else if (hasState) {
+        out.cull = static_cast<RoomCull>(state->value("cull", static_cast<int>(RoomCull::back)));
+    } else if (legacy) {
+        out.cull = RoomCull::off;
+    }
+    return out;
+}
 
 // One decoded image page (raw compressed bytes, decoded later by the GPU layer).
 struct RoomImageBlob {
@@ -47,6 +113,8 @@ struct Room {
     std::vector<RoomVertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<RoomMesh> meshes;
+    std::vector<RoomTexture> textures;
+    std::vector<RoomSampler> samplers = {RoomSampler{}};  // slot zero is the legacy default
     std::vector<RoomImageBlob> images;   // parallel to gltf images
 };
 
@@ -141,6 +209,15 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
 
     Room room;
 
+    for (const auto& entry : gltf.value("samplers", json::array())) {
+        RoomSampler sampler;
+        sampler.min = static_cast<RoomFilter>(entry.value("minFilter", static_cast<int>(sampler.min)));
+        sampler.mag = static_cast<RoomFilter>(entry.value("magFilter", static_cast<int>(sampler.mag)));
+        sampler.wrapS = static_cast<RoomWrap>(entry.value("wrapS", static_cast<int>(sampler.wrapS)));
+        sampler.wrapT = static_cast<RoomWrap>(entry.value("wrapT", static_cast<int>(sampler.wrapT)));
+        room.samplers.push_back(sampler);
+    }
+
     // Images: keep raw bytes; the GPU layer decodes them with stb_image.
     if (gltf.contains("images")) {
         for (const auto& img : gltf.at("images")) {
@@ -201,26 +278,32 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
                 std::vector<float> uvs = floats(attrs.at("TEXCOORD_0").get<int>(), 2);
                 size_t count = positions.size() / 3;
 
-                bool transparent = false;
+                RoomMaterial material;
                 int textureRef = 0;
                 if (prim.contains("material") && materials) {
-                    const json& mat = (*materials)[prim.at("material").get<int>()];
-                    if (mat.contains("name")) {
-                        std::string name = mat.at("name").get<std::string>();
-                        const std::string suffix = "_transparent";
-                        transparent = name.size() >= suffix.size() &&
-                                      name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
-                    }
-                    if (mat.contains("pbrMetallicRoughness")) {
-                        const json& pbr = mat.at("pbrMetallicRoughness");
-                        if (pbr.contains("baseColorTexture"))
-                            textureRef = pbr.at("baseColorTexture").at("index").get<int>();
-                    }
+                    const auto& mat = materials->at(prim.at("material").get<int>());
+                    material = roomMaterial(mat);
+                    const auto pbr = mat.value("pbrMetallicRoughness", json::object());
+                    textureRef = pbr.value("baseColorTexture", json::object()).value("index", 0);
                 }
-                int image = 0;
-                if (textures && textureRef < (int)textures->size() &&
-                    (*textures)[textureRef].contains("source"))
-                    image = (*textures)[textureRef].at("source").get<int>();
+
+                // Two texture entries may share an image while using different samplers.
+                RoomTexture binding{0, 0, material.mode};
+                if (textures && textureRef >= 0 && textureRef < static_cast<int>(textures->size())) {
+                    const auto& texture = textures->at(textureRef);
+                    binding.image = texture.value("source", 0);
+                    binding.sampler = texture.value("sampler", -1) + 1;
+                }
+                if (binding.sampler < 0 || binding.sampler >= static_cast<int>(room.samplers.size()) ||
+                    binding.image < 0 || binding.image >= static_cast<int>(room.images.size())) {
+                    throw std::runtime_error("invalid room texture");
+                }
+                const auto slot = std::find(room.textures.begin(), room.textures.end(), binding);
+                const int texture = static_cast<int>(slot - room.textures.begin());
+                if (slot == room.textures.end()) {
+                    room.textures.push_back(binding);
+                }
+                const float cutoff = material.mode == RoomAlpha::mask ? material.cutoff : -1.0f;
 
                 Vec3 low{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()};
                 Vec3 high{-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
@@ -230,7 +313,7 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
                     low = vmin(low, p);
                     high = vmax(high, p);
                     Vec4 w = mul(world, Vec4(p, 1));
-                    room.vertices.push_back({{w.x, w.y, w.z}, {uvs[i * 2], uvs[i * 2 + 1]}});
+                    room.vertices.push_back({{w.x, w.y, w.z}, {uvs[i * 2], uvs[i * 2 + 1]}, cutoff});
                 }
                 std::vector<uint32_t> local;
                 if (prim.contains("indices")) {
@@ -239,14 +322,23 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
                     local.resize(count);
                     for (size_t i = 0; i < count; ++i) local[i] = (uint32_t)i;
                 }
+                // Keep outward winding as positions are baked through mirrored nodes.
+                auto column = [&](int i) { return Vec3{world.c[i].x, world.c[i].y, world.c[i].z}; };
+                const bool mirrored = dot(column(0), cross(column(1), column(2))) < 0;
+                if ((material.cull == RoomCull::front) != mirrored) {
+                    for (size_t i = 0; i + 2 < local.size(); i += 3) {
+                        std::swap(local[i + 1], local[i + 2]);
+                    }
+                }
                 int first = (int)room.indices.size();
                 for (uint32_t v : local) room.indices.push_back(v + base);
                 Vec4 c = mul(world, Vec4((low + high) * 0.5f, 1));
                 RoomMesh rm;
                 rm.firstIndex = first;
                 rm.indexCount = (int)local.size();
-                rm.transparent = transparent;
-                rm.texture = image;
+                rm.transparent = material.mode == RoomAlpha::blend;
+                rm.doubleSided = material.cull == RoomCull::off;
+                rm.texture = texture;
                 rm.center = {c.x, c.y, c.z};
                 room.meshes.push_back(rm);
             }

@@ -162,7 +162,7 @@ enum Snapshot {
             let pointer = p.count == 2 ? SIMD2<Float>(p[0], p[1]) : .zero
             // QA: BDON_FLAT=1 draws magenta where no room surface is (what Coverage counts).
             let flat = ProcessInfo.processInfo.environment["BDON_FLAT"] == "1"
-            let backdrop: SpotRenderer.Backdrop = flat ? .flat(MTLClearColor(red: 1, green: 0, blue: 1, alpha: 1)) : .sky
+            let backdrop = flat ? MTLClearColor(red: 1, green: 0, blue: 1, alpha: 1) : nil
             let image = renderStill(stage, renderer: renderer, width: Int(size.width), height: Int(size.height), pointer: pointer,
                                     backdrop: backdrop)
             guard let image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {

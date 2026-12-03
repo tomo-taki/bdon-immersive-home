@@ -1,6 +1,6 @@
 // gl_renderer.h -- OpenGL ES 3.0 port of onp_d3d.{h,cpp} (Renderer.swift).
-// Same passes and state as the D3D/Metal builds: sky gradient; opaque room
-// (cutout 0.5, depth write); transparent list sorted (order asc, NDC z
+// Same passes and state as the D3D/Metal builds: Spot camera clear; opaque room
+// (material cutoff, depth write); transparent list sorted (order asc, NDC z
 // far->near, id) with residents depth-test/no-write and the 4 spine blend
 // modes; 4x MSAA into an offscreen FBO, resolved with glBlitFramebuffer; then
 // the CSS-filter blit onto the default framebuffer.
@@ -31,13 +31,12 @@ struct GLProgram {
 };
 
 struct GLContext {
-    GLProgram sky;            // no matrices
     GLProgram roomCutout;     // uViewProjection, uModel, uTex
     GLProgram roomTransparent;
     GLProgram spine;
     GLProgram blit;           // uSrc
 
-    // Empty VAO for attribute-less draws (sky, blit) -- required by GLES3 core.
+    // Empty VAO for attribute-less draws (blit) -- required by GLES3 core.
     GLuint emptyVAO = 0;
     // Dynamic VAOs for room and spine vertex formats.
     GLuint roomVAO = 0;

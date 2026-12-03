@@ -24,45 +24,25 @@ Texture2D    tex : register(t0);
 SamplerState samp : register(s0);
 )";
 
-// ---- Sky: full-screen triangle gradient ----
-inline const char* kHlslSky = R"(
-struct SkyOut { float4 pos : SV_Position; float t : TEXCOORD0; };
-
-SkyOut VSMain(uint id : SV_VertexID) {
-    float2 p = float2((id << 1) & 2, id & 2);
-    SkyOut o;
-    o.pos = float4(p * 2 - 1, 1, 1);
-    o.t = 1 - p.y;              // 0 at the top (matches Metal skyVertex)
-    return o;
-}
-
-float4 PSMain(SkyOut i) : SV_Target {
-    float3 top    = float3(0xf6, 0xb9, 0xdd) / 255.0;
-    float3 mid    = float3(0xf3, 0xc6, 0xe6) / 255.0;
-    float3 bottom = float3(0xbf, 0xea, 0xf4) / 255.0;
-    float3 c = i.t < 0.45 ? lerp(top, mid, i.t / 0.45)
-                          : lerp(mid, bottom, (i.t - 0.45) / 0.55);
-    return float4(c, 1);
-}
-)";
-
 // ---- Room (world-space verts, cbuffer b0) ----
 inline const char* kHlslRoom = R"(
-struct RoomIn  { float3 position : POSITION; float2 uv : TEXCOORD0; };
-struct RoomOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+struct RoomIn  { float3 position : POSITION; float2 uv : TEXCOORD0; float cutoff : TEXCOORD1; };
+struct RoomOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; nointerpolation float cutoff : TEXCOORD1; };
 
 RoomOut VSMain(RoomIn i) {
     RoomOut o;
     o.pos = mul(float4(i.position, 1), viewProjection);
     o.uv = i.uv;
+    o.cutoff = i.cutoff;
     return o;
 }
 
-// "_material": Unlit/Transparent Cutout (alphaTest 0.5), premultiplied texels.
-float4 PSCutout(RoomOut i) : SV_Target {
-    float4 t = tex.Sample(samp, i.uv);
-    if (t.a < 0.5) discard;
-    return float4(t.rgb / t.a, 1);
+// Test cutouts at the existing MSAA sample locations.
+float4 PSCutout(float4 pos : SV_Position, sample float2 uv : TEXCOORD0, nointerpolation float cutoff : TEXCOORD1) : SV_Target {
+    float4 t = tex.Sample(samp, uv);
+    if (cutoff < 0) { return float4(t.rgb, 1); }
+    if (t.a < cutoff) { discard; }
+    return float4(t.rgb / max(t.a, 1.0 / 65535.0), 1);
 }
 
 // "_transparent": Unlit/Transparent, premultiplied output (ONE, 1-SRC_ALPHA).

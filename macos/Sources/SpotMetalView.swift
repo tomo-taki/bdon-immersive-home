@@ -45,7 +45,7 @@ func spotCamera(for stage: SpotStage, width: Float, height: Float, pointer: SIMD
 /// Render one frame of `stage` offscreen and read it back as an sRGB image.
 func renderStill(_ stage: SpotStage, renderer: SpotRenderer, width: Int, height: Int,
                  pointer: SIMD2<Float> = .zero, zoom: Float? = nil, characters: Bool = true,
-                 backdrop: SpotRenderer.Backdrop = .sky) -> CGImage? {
+                 backdrop: MTLClearColor? = nil) -> CGImage? {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: max(width, 1), height: max(height, 1), mipmapped: false)
     d.usage = [.renderTarget, .shaderRead]
     d.storageMode = .managed

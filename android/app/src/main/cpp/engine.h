@@ -61,8 +61,12 @@ public:
     }
 
     void stop() {
-        running_ = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            running_ = false;
+        }
         cv_.notify_all();
+        swapDone_.notify_all();
         if (thread_.joinable()) thread_.join();
     }
 
@@ -76,7 +80,14 @@ public:
 
     void setVisible(bool v) {
         std::lock_guard<std::mutex> lk(mtx_);
+        if (visible_ == v) {
+            return;
+        }
         visible_ = v;
+        if (visible_) {
+            replayPending_ = true;
+        }
+        wake_ = true;
         cv_.notify_all();
     }
 
@@ -102,6 +113,7 @@ public:
     void setNextSpot(const std::string& dir) {
         std::lock_guard<std::mutex> lk(mtx_);
         wantNextDir_ = dir;
+        preloadPending_ = !dir.empty();
         wake_ = true;
         cv_.notify_all();
     }
@@ -113,67 +125,83 @@ public:
     // screen actually turns off.
     void prepareForScreenOff() {
         std::unique_lock<std::mutex> lk(mtx_);
-        screenOffSwap_ = true;
+        const auto ticket = ++swapRequested_;
+        swapTarget_ = wantNextDir_;
         wake_ = true;
         cv_.notify_all();
         // Wait (bounded) for the render thread to acknowledge the swap+draw.
-        swapDone_.wait_for(lk, std::chrono::milliseconds(400), [this] { return !screenOffSwap_ || !running_; });
+        swapDone_.wait_for(lk, std::chrono::milliseconds(400), [this, ticket] {
+            return swapCompleted_ >= ticket || !running_;
+        });
     }
 
 private:
     void renderLoop() {
         int idleFrames = 0;
         FrameClock clock;
+        bool pendingSettings = false;
 
         while (running_) {
-            double frameStarted = nowSeconds();
             // Snapshot shared state.
             ANativeWindow* newWindow = nullptr;
-            bool surfaceDirty, visible, settingsDirty;
+            bool surfaceDirty, visible;
             EngineSettings settings;
             float targetX;
             std::string wantNext;
-            bool doSwap;
+            std::string swapTarget;
+            uint64_t swapTicket = 0;
             {
                 std::unique_lock<std::mutex> lk(mtx_);
-                // When invisible with no pending work, sleep until woken. A pending
-                // preload build or a screen-off swap counts as work, so the render
-                // thread stays alive to prepare/flip the next scene while hidden.
-                if (!visible_ && !surfaceDirty_ && !screenOffSwap_ && wantNextDir_.empty() && running_) {
-                    clock.reset();
-                    cv_.wait(lk, [this] {
-                        return !running_ || surfaceDirty_ || visible_ || screenOffSwap_ || !wantNextDir_.empty();
-                    });
-                }
+                // A visibility or preload request waits for a drawable surface.
+                cv_.wait(lk, [this, &pendingSettings] {
+                    const bool configured = pendingSettings || settingsDirty_ || settingsApplied_;
+                    return !running_ || surfaceDirty_ || swapRequested_ != swapCompleted_ ||
+                           (drawable() && configured && (visible_ || preloadPending_));
+                });
                 if (!running_) break;
                 surfaceDirty = surfaceDirty_;
                 if (surfaceDirty_) { newWindow = pendingWindow_; pendingWindow_ = nullptr; surfaceDirty_ = false; }
                 visible = visible_;
-                settingsDirty = settingsDirty_; settingsDirty_ = false;
+                pendingSettings |= settingsDirty_;
+                settingsDirty_ = false;
                 settings = settings_;
                 targetX = targetParallaxX_;
-                wantNext = wantNextDir_;
-                doSwap = screenOffSwap_;
+                if (preloadPending_) {
+                    wantNext = wantNextDir_;
+                }
+                if (swapRequested_ != swapCompleted_) {
+                    swapTicket = swapRequested_;
+                    swapTarget = swapTarget_;
+                }
                 wake_ = false;
             }
 
-            if (surfaceDirty) applySurface(newWindow);
-            if (!egl_.ready()) {
+            double frameStarted = nowSeconds();
+            if (surfaceDirty) {
+                applySurface(newWindow);
+            }
+            if (!drawable()) {
                 clock.reset();
-                if (doSwap) {
-                    finishSwap();
+                if (swapTicket) {
+                    finishSwap(swapTicket);
                 }
                 continue;
             }
-            if (settingsDirty) { applySettings(settings); settingsApplied_ = true; }
+            if (pendingSettings) {
+                applySettings(settings);
+                pendingSettings = false;
+                settingsApplied_ = true;
+            }
 
             // Screen-off swap: flip to the pre-built next scene (t=0) and draw its
             // first frame into the surface NOW, while invisible, so screen-on shows
             // the new scene from its very first pixel with no load hitch.
-            if (doSwap) {
+            if (swapTicket) {
                 clock.reset();
-                performScreenOffSwap(settings);
-                finishSwap();
+                if (settingsApplied_ && !swapTarget.empty()) {
+                    performScreenOffSwap(settings, swapTarget);
+                }
+                finishSwap(swapTicket);
                 continue;
             }
 
@@ -191,9 +219,36 @@ private:
             // one frame before the correct current scene applied -- that is the
             // reported "old scene flashes by" on screen-on. Waiting one tick for the
             // settings snapshot guarantees the first pixels are always the current scene.
-            if (!settingsApplied_) { sleepMs(16); continue; }
+            if (!settingsApplied_) {
+                continue;
+            }
 
-            if (!stage_) { loadSpot(settings.spotDir); if (!stage_) { sleepMs(200); continue; } }
+            if (!stage_) {
+                loadSpot(settings.spotDir);
+                if (!stage_) {
+                    sleepMs(200);
+                    continue;
+                }
+                applySettings(settings);
+            }
+
+            // Loading can span a hide/show or a settings change. Keep the replay
+            // request until the current, visible stage is about to draw.
+            bool replay;
+            {
+                std::lock_guard<std::mutex> lk(mtx_);
+                if (!visible_ || surfaceDirty_ || settingsDirty_ || swapRequested_ != swapCompleted_) {
+                    continue;
+                }
+                replay = replayPending_;
+                replayPending_ = false;
+            }
+            if (replay) {
+                clock.reset();
+                idleFrames = 0;
+                stage_->resetToStart();
+                LOGI("visible replay -> %s at t=0", loadedDir_.c_str());
+            }
 
             // Smooth parallax toward target (same 0.06 factor & 1e-8 step test).
             float dx = (targetX - parallaxX_) * 0.06f;
@@ -227,7 +282,12 @@ private:
                      [this] { return !running_ || surfaceDirty_ || wake_; });
     }
 
+    bool drawable() const {
+        return egl_.ready() && glReady_ && width_ > 0 && height_ > 0;
+    }
+
     void applySurface(ANativeWindow* win) {
+        width_ = height_ = 0;
         if (win == nullptr) {
             teardownEgl();
             return;
@@ -235,13 +295,19 @@ private:
         if (!egl_.create(win)) { LOGE("EGL create failed"); ANativeWindow_release(win); return; }
         if (!glReady_) {
             std::string err;
-            if (!ctx_.init(err)) { LOGE("GLContext init: %s", err.c_str()); return; }
+            if (!ctx_.init(err)) {
+                LOGE("GLContext init: %s", err.c_str());
+                ANativeWindow_release(win);
+                return;
+            }
             installSpineTextureBridge();
             glReady_ = true;
         }
         width_ = ANativeWindow_getWidth(win);
         height_ = ANativeWindow_getHeight(win);
-        target_.resize(ctx_, width_, height_);
+        if (!target_.resize(ctx_, width_, height_)) {
+            width_ = height_ = 0;
+        }
         LOGI("applySurface: win=%dx%d target=%dx%d samples=%d glErr=0x%x",
              width_, height_, target_.width, target_.height, ctx_.samples, glGetError());
         ANativeWindow_release(win);   // EGL holds its own reference
@@ -276,7 +342,9 @@ private:
     void buildNextStage(const std::string& dir) {
         {   // clear the request under lock so we build it once
             std::lock_guard<std::mutex> lk(mtx_);
-            wantNextDir_.clear();
+            if (wantNextDir_ == dir) {
+                preloadPending_ = false;
+            }
         }
         if (dir.empty() || dir == loadedDir_) return;
         if (nextStage_ && nextDir_ == dir) return;   // already built
@@ -300,15 +368,14 @@ private:
     // frame into the surface now (while invisible) so screen-on shows the new
     // scene from its first pixel. If no preload is ready, fall back to a plain
     // load here (still before the screen lights up).
-    void performScreenOffSwap(const EngineSettings& s) {
-        std::string target = nextDir_;
-        if (nextStage_ && !target.empty()) {
+    void performScreenOffSwap(const EngineSettings& s, const std::string& target) {
+        if (nextStage_ && nextDir_ == target) {
             stage_ = std::move(nextStage_);
             nextStage_.reset();
             nextDir_.clear();
             loadedDir_ = target;
-        } else if (!s.spotDir.empty() && s.spotDir != loadedDir_) {
-            loadSpot(s.spotDir);   // preload missed/failed: load now (still off-screen)
+        } else if (!stage_ || target != loadedDir_) {
+            loadSpot(target);   // preload missed: load the requested scene off-screen
         }
         if (!stage_) return;
         stage_->setCharactersVisible(s.showCharacters);
@@ -320,9 +387,9 @@ private:
         LOGI("screen-off swap -> %s drawn at t=0", loadedDir_.c_str());
     }
 
-    void finishSwap() {
+    void finishSwap(uint64_t ticket) {
         std::lock_guard<std::mutex> lk(mtx_);
-        screenOffSwap_ = false;
+        swapCompleted_ = ticket;
         swapDone_.notify_all();
     }
 
@@ -457,6 +524,7 @@ private:
     ANativeWindow* pendingWindow_ = nullptr;
     bool surfaceDirty_ = false;
     bool visible_ = false;
+    bool replayPending_ = false;
     bool settingsDirty_ = false;
     bool wake_ = false;
     float targetParallaxX_ = 0.0f;
@@ -464,7 +532,9 @@ private:
 
     // Screen-on-shuffle preload/swap handshake (JNI thread <-> render thread).
     std::string wantNextDir_;              // scene to pre-build while ON ("" = none)
-    bool screenOffSwap_ = false;           // SCREEN_OFF asked for the swap
+    bool preloadPending_ = false;
+    std::string swapTarget_;               // destination captured at SCREEN_OFF
+    uint64_t swapRequested_ = 0, swapCompleted_ = 0;
     std::condition_variable swapDone_;     // render thread signals swap+draw complete
 
     // Render-thread-only state.

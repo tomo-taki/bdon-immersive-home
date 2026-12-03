@@ -88,6 +88,48 @@ int main(int argc, char** argv) {
     checkInt("glb meshes", (long)room.meshes.size(), ref.value("meshes", 21L));
     checkInt("glb transparent meshes", transparent, ref.value("transparentMeshes", 10L));
 
+    // The two bags use BLEND even when their material is renamed.
+    const std::string studio = spotsDir + "/home_002_mujica_01_studio_0101";
+    const SpotData cooldown = loadSpotData(studio + "/20002/spot.json");
+    auto studioBytes = readFileBytes(studio + "/room.glb");
+    const std::string suffix = "_transparent";
+    const std::string renamed = "_named_blend";
+    auto jsonEnd = studioBytes.begin() + 20 + leU32(studioBytes.data(), 12);
+    auto nameAt = std::search(studioBytes.begin() + 20, jsonEnd, suffix.begin(), suffix.end());
+    if (nameAt == jsonEnd) {
+        throw std::runtime_error("cooldown transparent material missing");
+    }
+    std::copy(renamed.begin(), renamed.end(), nameAt);
+    Room renamedRoom = loadRoomFromBytes(studioBytes, roomMatrix(cooldown), cooldown.roomNodes);
+    auto blendCount = std::count_if(renamedRoom.meshes.begin(), renamedRoom.meshes.end(),
+                                    [](const auto& mesh) { return mesh.transparent; });
+    checkInt("cooldown authored blend", blendCount, 2);
+    const auto& surface = renamedRoom.meshes.front();
+    const auto& binding = renamedRoom.textures.at(surface.texture);
+    const auto& sampler = renamedRoom.samplers.at(binding.sampler);
+    checkFloat("cooldown mask threshold", renamedRoom.vertices.at(renamedRoom.indices[surface.firstIndex]).cutoff, 0.86, 1e-5);
+    checkInt("cooldown back face culling", surface.doubleSided, false);
+    checkInt("cooldown mip levels", sampler.usesMips(), false);
+    checkInt("cooldown bilinear clamp", sampler.min == RoomFilter::linear && sampler.mag == RoomFilter::linear &&
+             sampler.wrapS == RoomWrap::clamp && sampler.wrapT == RoomWrap::clamp, true);
+    const auto legacyMaterial = roomMaterial({{"name", "room_material"}});
+    checkInt("legacy cutout", legacyMaterial.mode == RoomAlpha::mask && legacyMaterial.cull == RoomCull::off, true);
+    const auto opaqueMaterial = roomMaterial({{"name", "room_transparent"}, {"alphaMode", "OPAQUE"}});
+    checkInt("explicit opaque", opaqueMaterial.mode == RoomAlpha::opaque && opaqueMaterial.cull == RoomCull::back, true);
+
+    const json authored = {{"name", "panel_transparent"}, {"extras", {{"unityRenderState", {{"cull", 2}}}}}};
+    auto sourceMaterial = roomMaterial(authored);
+    checkInt("authored opaque suffix", sourceMaterial.mode == RoomAlpha::opaque && sourceMaterial.cull == RoomCull::back, true);
+    const auto namedShader = roomMaterial({{"name", "panel_material"}, {"extras", {{"unityShader", "Universal Render Pipeline/Lit"}}}});
+    checkInt("authored shader culling", namedShader.mode == RoomAlpha::opaque && namedShader.cull == RoomCull::back, true);
+    auto doubleSided = authored;
+    doubleSided["doubleSided"] = true;
+    sourceMaterial = roomMaterial(doubleSided);
+    checkInt("authored explicit sides", sourceMaterial.mode == RoomAlpha::opaque && sourceMaterial.cull == RoomCull::off, true);
+
+    const auto mirrored = loadRoomFromBytes(studioBytes, Mat4::diagonal(-1, 1, 1, 1) * roomMatrix(cooldown), cooldown.roomNodes);
+    checkInt("mirrored room winding", mirrored.indices[surface.firstIndex + 2], renamedRoom.indices[surface.firstIndex + 1]);
+
     // 3. Camera matrices at 1920x1080.
     CameraMatrices cam = spotCamera(data, 1920.0f, 1080.0f, 0, 0);
     if (ref.contains("fov")) checkFloat("fov", cam.fov, ref["fov"].get<double>(), 1e-4);

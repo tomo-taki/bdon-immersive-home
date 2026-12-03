@@ -197,6 +197,19 @@ void sb_update(SBDrawable *d, float delta) {
     spSkeleton_updateWorldTransform(d->skeleton, SP_PHYSICS_UPDATE);
 }
 
+void sb_rewind(SBDrawable *d) {
+    spAnimationState_clearTracks(d->state);
+    spSkeleton_setToSetupPose(d->skeleton);
+    d->skeleton->time = 0;
+    d->completions = 0;
+
+    // Clear inertia even on constraints that are inactive at the opening pose.
+    for (int i = 0; i < d->skeleton->physicsConstraintsCount; ++i) {
+        spPhysicsConstraint_reset(d->skeleton->physicsConstraints[i]);
+    }
+    spSkeleton_updateWorldTransform(d->skeleton, SP_PHYSICS_UPDATE);
+}
+
 void sb_setup_slots(SBDrawable *d) {
     spSkeleton_setSlotsToSetupPose(d->skeleton);
 }

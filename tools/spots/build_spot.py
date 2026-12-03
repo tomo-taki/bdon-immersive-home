@@ -27,6 +27,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from studio_table import STUDIO, studio_room
+
 # Room prefix home_00N_* -> band.
 BANDS = {1: "MyGO!!!!!", 2: "Ave Mujica", 3: "夢限大みゅーたいぷ", 4: "millsage", 5: "一家Dumb Rock!"}
 
@@ -105,8 +107,11 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
     }
     (target / "spot.json").write_text(json.dumps(scene))
 
-    if not (out / room / "room.glb").exists():
-        shutil.copy(spot_dir / "room.glb", out / room / "room.glb")
+    room_file = out / room / "room.glb"
+    if room == STUDIO:
+        studio_room(spot_dir / "room.glb", room_file)
+    elif not room_file.exists():
+        shutil.copy(spot_dir / "room.glb", room_file)
 
     names = spot.get("name") or {}
     band = BANDS.get(int(room.split("_")[1]), "")

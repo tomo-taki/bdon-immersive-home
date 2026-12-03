@@ -142,12 +142,12 @@ Stage::Stage(D3DContext& c, const std::string& spotsDir, const std::string& dir)
         c.device->CreateBuffer(&ibd, room.indices.empty() ? nullptr : &isd, &roomIB);
     }
 
-    // Room textures (mipmapped), decoded from the GLB image blobs.
-    for (const auto& img : room.images) {
-        auto* srv = srvFromBytes(c.device, c.ctx, img.bytes.data(), (int)img.bytes.size(), /*mipmapped=*/true);
-        roomTextures.push_back(srv);
+    // Texture bindings carry the sampler and the alpha interpretation of this page.
+    for (const auto& binding : room.textures) {
+        const auto& sampler = room.samplers[binding.sampler];
+        roomTextures.push_back(roomTexture(c.device, c.ctx, room.images[binding.image], sampler, binding.alpha));
+        roomSamplers.push_back(roomSampler(c.device, sampler));
     }
-    if (roomTextures.empty()) roomTextures.push_back(nullptr);
 
     // Residents.
     for (const auto& ch : data.characters) {
@@ -178,6 +178,7 @@ Stage::~Stage() {
     for (auto& r : residents) if (r.drawable) sb_dispose(r.drawable);
     residents.clear();
     for (auto& kv : atlases) if (kv.second) sb_atlas_dispose(kv.second);
+    for (auto* sampler : roomSamplers) { if (sampler) { sampler->Release(); } }
     for (auto* srv : roomTextures) if (srv) srv->Release();
     if (roomVB) roomVB->Release();
     if (roomIB) roomIB->Release();

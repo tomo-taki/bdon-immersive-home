@@ -93,12 +93,48 @@ ID3D11ShaderResourceView* createSRV(ID3D11Device* device, ID3D11DeviceContext* /
     return SUCCEEDED(hr) ? srv : nullptr;
 }
 
-ID3D11ShaderResourceView* srvFromBytes(ID3D11Device* device, ID3D11DeviceContext* ctx,
-                                       const uint8_t* bytes, int byteCount, bool mipmapped) {
-    std::vector<uint8_t> rgba;
+ID3D11ShaderResourceView* roomTexture(ID3D11Device* device, ID3D11DeviceContext* ctx,
+                                     const RoomImageBlob& image, const RoomSampler& sampler, RoomAlpha alpha) {
     int w = 0, h = 0;
-    if (!decodePremultiplied(bytes, byteCount, rgba, w, h)) return nullptr;
-    return createSRV(device, ctx, rgba.data(), w, h, mipmapped);
+    const auto size = static_cast<int>(image.bytes.size());
+    if (alpha == RoomAlpha::opaque) {
+        // OPAQUE ignores the image alpha, including texels whose alpha is zero.
+        unsigned char* rgb = stbi_load_from_memory(image.bytes.data(), size, &w, &h, nullptr, 4);
+        if (!rgb) { return nullptr; }
+        auto* texture = createSRV(device, ctx, rgb, w, h, sampler.usesMips());
+        stbi_image_free(rgb);
+        return texture;
+    }
+    std::vector<uint8_t> rgba;
+    if (!decodePremultiplied(image.bytes.data(), size, rgba, w, h)) { return nullptr; }
+    return createSRV(device, ctx, rgba.data(), w, h, sampler.usesMips());
+}
+
+static D3D11_TEXTURE_ADDRESS_MODE addressMode(RoomWrap wrap) {
+    switch (wrap) {
+        case RoomWrap::clamp: return D3D11_TEXTURE_ADDRESS_CLAMP;
+        case RoomWrap::mirror: return D3D11_TEXTURE_ADDRESS_MIRROR;
+        default: return D3D11_TEXTURE_ADDRESS_WRAP;
+    }
+}
+
+ID3D11SamplerState* roomSampler(ID3D11Device* device, const RoomSampler& sampler) {
+    const bool linearMin = sampler.min == RoomFilter::linear || sampler.min == RoomFilter::linearMipNearest ||
+                           sampler.min == RoomFilter::linearMipLinear;
+    const bool linearMip = sampler.min == RoomFilter::nearestMipLinear || sampler.min == RoomFilter::linearMipLinear;
+    D3D11_SAMPLER_DESC d = {};
+    d.Filter = D3D11_ENCODE_BASIC_FILTER(linearMin ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT,
+                                         sampler.mag == RoomFilter::linear ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT,
+                                         linearMip ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT, FALSE);
+    d.AddressU = addressMode(sampler.wrapS);
+    d.AddressV = addressMode(sampler.wrapT);
+    d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    d.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    d.MaxLOD = sampler.usesMips() ? D3D11_FLOAT32_MAX : 0;
+    d.MaxAnisotropy = 1;
+    ID3D11SamplerState* result = nullptr;
+    device->CreateSamplerState(&d, &result);
+    return result;
 }
 
 ID3D11ShaderResourceView* srvFromFile(ID3D11Device* device, ID3D11DeviceContext* ctx,

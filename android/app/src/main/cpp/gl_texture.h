@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <GLES3/gl3.h>
+#include "onp_room.h"
 
 namespace onp {
 
@@ -25,7 +26,7 @@ bool decodePremultiplied(const uint8_t* bytes, int byteCount,
 GLuint createTexture(const uint8_t* rgba, int w, int h, bool mipmapped);
 
 // Convenience: decode + upload from bytes (room GLB image blobs).
-GLuint texFromBytes(const uint8_t* bytes, int byteCount, bool mipmapped);
+GLuint roomTexture(const RoomImageBlob& image, const RoomSampler& sampler, RoomAlpha alpha);
 
 // Convenience: decode + upload from a file path (atlas pages, sb_texture_load).
 GLuint texFromFile(const char* path, bool mipmapped, int* outW, int* outH);

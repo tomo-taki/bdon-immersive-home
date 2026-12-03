@@ -63,11 +63,16 @@ bool GLContext::init(std::string& err) {
     glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
     samples = std::min(4, std::max(1, (int)maxSamples));
 
-    if (!linkProgram(sky, kGlSkyVS, kGlSkyFS, err)) { err = "sky: " + err; return false; }
-    if (!linkProgram(roomCutout, kGlRoomVS, kGlRoomCutoutFS, err)) { err = "roomCutout: " + err; return false; }
+    // Some GLES drivers require matching sample qualifiers in both shader stages.
+    std::string maskedVertex = kGlRoomVS;
+    maskedVertex.insert(maskedVertex.find('\n') + 1, "#define ROOM_MASK_PASS\n");
+    if (!linkProgram(roomCutout, maskedVertex.c_str(), kGlRoomCutoutFS, err)) { err = "roomCutout: " + err; return false; }
     if (!linkProgram(roomTransparent, kGlRoomVS, kGlRoomTransparentFS, err)) { err = "roomTr: " + err; return false; }
     if (!linkProgram(spine, kGlSpineVS, kGlSpineFS, err)) { err = "spine: " + err; return false; }
     if (!linkProgram(blit, kGlBlitVS, kGlBlitFS, err)) { err = "blit: " + err; return false; }
+
+    roomCutout.use();
+    glUniform1i(glGetUniformLocation(roomCutout.program, "uMultisampled"), samples > 1);
 
     glGenVertexArrays(1, &emptyVAO);
     glGenVertexArrays(1, &roomVAO);
@@ -76,7 +81,7 @@ bool GLContext::init(std::string& err) {
 }
 
 void GLContext::shutdown() {
-    for (GLProgram* p : {&sky, &roomCutout, &roomTransparent, &spine, &blit})
+    for (GLProgram* p : {&roomCutout, &roomTransparent, &spine, &blit})
         if (p->program) { glDeleteProgram(p->program); p->program = 0; }
     if (emptyVAO) glDeleteVertexArrays(1, &emptyVAO);
     if (roomVAO) glDeleteVertexArrays(1, &roomVAO);
@@ -166,7 +171,8 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     glDisable(GL_CULL_FACE);                 // setCullMode(.none)
     glDepthFunc(GL_LEQUAL);
 
-    glClearColor(0, 0, 0, 1);
+    // EmbScene/Spot uses transparent black behind the room.
+    glClearColor(0, 0, 0, 0);
     glClearDepthf(1.0f);
     // glClear(GL_DEPTH_BUFFER_BIT) is gated by glDepthMask: the previous frame's
     // transparent pass leaves the depth mask GL_FALSE, and it persists into this
@@ -174,19 +180,11 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     // keeps stale depths from an earlier frame's camera. With a still camera the
     // stale depths happen to match the geometry; under parallax the camera has
     // moved, so the room fails the LEQUAL test against last frame's nearer depths
-    // and is discarded (pink sky shows through). Enable depth writes before the
+    // and is discarded. Enable depth writes before the
     // clear so it always takes effect. (Metal/D3D clear via an unconditional load
     // action, so they never hit this.)
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    // 1. Sky (no depth test/write, attribute-less triangle).
-    glBindVertexArray(c.emptyVAO);
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_BLEND);
-    c.sky.use();
-    glDrawArrays(GL_TRIANGLES, 0, 3);
 
     // 2. Opaque room (depth test+write, alpha cutout, no blend).
     glEnable(GL_DEPTH_TEST);
@@ -198,12 +196,16 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(c.roomVAO);
     stage.bindRoomArrays();
+    glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     for (const auto& mesh : stage.room.meshes) {
-        if (mesh.transparent) continue;
+        if (mesh.transparent) { continue; }
+        if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
         glBindTexture(GL_TEXTURE_2D, stage.roomTexture(mesh.texture));
         glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT,
                        (const void*)(intptr_t)(mesh.firstIndex * sizeof(uint32_t)));
     }
+
+    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
 
     // 3. Transparent list, painterSortStable: order asc, NDC z far->near, id asc.
     // Depths come from sortViewProjection (camera WITHOUT cursor parallax).
@@ -234,6 +236,7 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     for (const auto& it : items) {
         if (it.kind == Kind::Card) {
             const RoomMesh& mesh = stage.room.meshes[it.index];
+            if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
             c.roomTransparent.use();
             setMatrices(c.roomTransparent, viewProjection, Mat4::identity());
             glUniform1i(c.roomTransparent.uTex, 0);
@@ -252,6 +255,7 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
             sb_render(r.drawable, &verts, &vc, &idx, &ic, &cmds, &cc);
             if (vc <= 0 || ic <= 0 || !verts || !idx || !cmds) continue;
 
+            glDisable(GL_CULL_FACE);
             c.spine.use();
             setMatrices(c.spine, viewProjection, r.model);
             glUniform1i(c.spine.uTex, 0);
@@ -276,6 +280,8 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
             }
         }
     }
+
+    glDisable(GL_CULL_FACE);
 
     // Resolve MSAA -> single-sample resolve texture.
     glBindFramebuffer(GL_READ_FRAMEBUFFER, t.msaaFBO);

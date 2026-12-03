@@ -1,5 +1,5 @@
 // onp_d3d.h -- Direct3D 11 port of macos/Sources/Render/Renderer.swift.
-// Same passes and state: sky gradient; opaque room (cutout 0.5, depth write);
+// Same passes and state: Spot camera clear, opaque room with depth writes,
 // transparent list sorted (order asc, NDC z far->near, id); residents depth-test
 // no write; 4 spine blend modes; 4x MSAA + resolve; CSS filter pass.
 //
@@ -30,8 +30,6 @@ struct D3DContext {
     DriverKind driver = DriverKind::None;
 
     // Pipelines / shaders (compiled once at init).
-    ID3D11VertexShader* skyVS = nullptr;
-    ID3D11PixelShader* skyPS = nullptr;
     ID3D11VertexShader* roomVS = nullptr;
     ID3D11PixelShader* roomCutoutPS = nullptr;
     ID3D11PixelShader* roomTransparentPS = nullptr;
@@ -47,12 +45,12 @@ struct D3DContext {
     ID3D11DepthStencilState* depthTest = nullptr;  // test lessEqual, no write
     ID3D11DepthStencilState* noDepth = nullptr;    // always, no write
     ID3D11RasterizerState* rasterNoCull = nullptr;
+    ID3D11RasterizerState* rasterCullBack = nullptr;
     ID3D11BlendState* blendNone = nullptr;
     ID3D11BlendState* blendPremul = nullptr;       // ONE, 1-SRCA (normal / room transparent)
     ID3D11BlendState* blendAdd = nullptr;          // ONE, ONE
     ID3D11BlendState* blendMultiply = nullptr;     // DEST, 1-SRCA
     ID3D11BlendState* blendScreen = nullptr;       // ONE, 1-SRCCOLOR
-    ID3D11SamplerState* roomSampler = nullptr;     // linear + mips + repeat
     ID3D11SamplerState* spineSampler = nullptr;    // linear, clamp
     ID3D11SamplerState* nearestSampler = nullptr;  // blit
 

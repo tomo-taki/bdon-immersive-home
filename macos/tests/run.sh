@@ -6,6 +6,7 @@ mkdir -p "$OUT"
 python3 "$ROOT/macos/tests/update_policy_test.py"
 python3 "$ROOT/macos/tests/signing_test.py"
 python3 "$ROOT/tools/spots/tests/copy_assets_test.py"
+python3 "$ROOT/tools/spots/tests/studio_table_test.py"
 swiftc "$ROOT/macos/Sources/UpdateFailure.swift" "$ROOT/macos/tests/update_test.swift" -o "$OUT/update_test"
 "$OUT/update_test" "$ROOT/macos/app-id.txt"
 swiftc -O "$ROOT/macos/Sources/LockScreenCache.swift" "$ROOT/macos/tests/lock_screen_cache_test.swift" -o "$OUT/lock_screen_cache_test"
@@ -27,10 +28,9 @@ swiftc -parse-as-library "$ROOT/macos/Sources/NativeScene.swift" "$ROOT/macos/So
     "$ROOT/macos/Sources/EventLog.swift" "$ROOT/macos/WallpaperExtension/NativePicker.swift" \
     "$ROOT/macos/tests/native_picker_test.swift" -o "$OUT/native_picker_test"
 (cd "$ROOT" && "$OUT/native_picker_test")
+(cd "$ROOT" && swift build -c release --disable-sandbox)
 BIN="$(cd "$ROOT" && swift build -c release --show-bin-path)"
-if [ ! -f "$BIN/PaperSaverKit.o" ]; then
-    (cd "$ROOT" && swift build -c release --disable-sandbox)
-fi
+"$ROOT/data/venv/bin/python" "$ROOT/macos/tests/room_render_test.py" "$BIN/BDONImmersiveHome"
 swiftc -parse-as-library -I "$BIN" -I "$BIN/Modules" "$BIN/PaperSaverKit.o" \
     "$ROOT/macos/Sources/NativeRestore.swift" "$ROOT/macos/tests/native_restore_test.swift" -o "$OUT/native_restore_test"
 "$OUT/native_restore_test"

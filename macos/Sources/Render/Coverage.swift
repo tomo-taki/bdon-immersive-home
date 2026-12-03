@@ -145,7 +145,7 @@ enum Coverage {
     private static func pixels(_ stage: SpotStage, _ renderer: SpotRenderer, _ w: Int, _ h: Int,
                                _ pointer: SIMD2<Float>, _ backdrop: MTLClearColor) -> Data? {
         let image = renderStill(stage, renderer: renderer, width: w, height: h, pointer: pointer,
-                                zoom: 1, backdrop: .flat(backdrop))
+                                zoom: 1, backdrop: backdrop)
         return image?.dataProvider?.data as Data?
     }
 }

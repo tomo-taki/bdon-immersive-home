@@ -138,9 +138,9 @@ Stage::Stage(const std::string& spotsDir, const std::string& dir) : dir(dir) {
                  (GLsizeiptr)std::max<size_t>(1, room.indices.size()) * sizeof(uint32_t),
                  room.indices.empty() ? nullptr : room.indices.data(), GL_STATIC_DRAW);
 
-    // Room textures (mipmapped), decoded from the GLB image blobs.
-    for (const auto& img : room.images) {
-        GLuint tex = texFromBytes(img.bytes.data(), (int)img.bytes.size(), /*mipmapped=*/true);
+    // Each binding retains its material and sampler when two entries share an image.
+    for (const auto& binding : room.textures) {
+        GLuint tex = onp::roomTexture(room.images[binding.image], room.samplers[binding.sampler], binding.alpha);
         roomTextures.push_back(tex);
     }
     if (roomTextures.empty()) roomTextures.push_back(0);
@@ -192,7 +192,8 @@ void Stage::bindRoomArrays() {
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(RoomVertex), (const void*)0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(RoomVertex), (const void*)12);
-    glDisableVertexAttribArray(2);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(RoomVertex), (const void*)offsetof(RoomVertex, cutoff));
     glDisableVertexAttribArray(3);
 }
 
@@ -264,12 +265,14 @@ void Stage::resetToStart() {
     replayAt = 1e300;
     settleUntil = kSettle;
     for (auto& r : residents) {
-        if (!r.animation.empty())
+        sb_rewind(r.drawable);
+        if (!r.animation.empty()) {
             sb_set_animation(r.drawable, r.animation.c_str(), r.character.loop ? 1 : 0);
+        }
+        // Applying the opening pose also restores the current visibility mask.
         sb_update(r.drawable, 0.0f);
         sb_take_completions(r.drawable);
     }
-    applyVisibility();
 }
 
 // advance -- verbatim from onp_stage.cpp.

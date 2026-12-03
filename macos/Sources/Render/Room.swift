@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
+import MetalKit
 import simd
 
 // Minimal glTF 2.0 binary reader for the Spot rooms: KHR_materials_unlit,
@@ -17,8 +18,12 @@ struct RoomVertex {
 struct RoomMesh {
     let firstIndex: Int
     let indexCount: Int
-    let transparent: Bool
-    let texture: Int           // index into Room.textures
+    let alpha: RoomAlpha
+    let cutoff: Float
+    let cull: MTLCullMode
+    let winding: MTLWinding
+    let texture: MTLTexture
+    let sampler: MTLSamplerState
     let center: SIMD3<Float>   // world-space bounds centre (transparent sort)
 }
 
@@ -26,7 +31,12 @@ struct Room {
     var vertices: [RoomVertex] = []
     var indices: [UInt32] = []
     var meshes: [RoomMesh] = []
-    var textures: [MTLTexture] = []
+}
+
+enum RoomAlpha: String, Decodable {
+    case opaque = "OPAQUE", mask = "MASK", blend = "BLEND"
+
+    static let defaultCutoff: Float = 0.5
 }
 
 enum GLBError: Error { case format(String) }
@@ -62,15 +72,93 @@ private struct GLTF: Decodable {
         let byteStride: Int?
     }
     struct Material: Decodable {
+        struct Extras: Decodable {
+            struct State: Decodable {
+                enum Cull: Int, Decodable { case off, front, back }
+                let cull: Cull?
+            }
+            let unityRenderState: State?
+            let unityShader: String?
+        }
         struct PBR: Decodable {
             struct TextureRef: Decodable { let index: Int }
             let baseColorTexture: TextureRef?
         }
         let name: String?
+        let alphaMode: RoomAlpha?
+        let alphaCutoff: Float?
+        let doubleSided: Bool?
+        let extras: Extras?
         let pbrMetallicRoughness: PBR?
+
+        // Authored exports omit alphaMode for OPAQUE. Only older exports rely on names.
+        private var namedAlpha: RoomAlpha? {
+            guard extras?.unityRenderState == nil, extras?.unityShader == nil else { return nil }
+            if name?.hasSuffix("_material") == true { return .mask }
+            if name?.hasSuffix("_transparent") == true { return .blend }
+            return nil
+        }
+
+        var alpha: RoomAlpha { alphaMode ?? namedAlpha ?? .opaque }
+
+        var cull: MTLCullMode {
+            if let doubleSided { return doubleSided ? .none : .back }
+            switch extras?.unityRenderState?.cull {
+            case .off: return .none
+            case .front: return .front
+            case .back: return .back
+            case nil: return alphaMode == nil && namedAlpha != nil ? .none : .back
+            }
+        }
     }
-    struct Texture: Decodable { let source: Int? }
+    struct Texture: Decodable { let source, sampler: Int? }
     struct Image: Decodable { let bufferView: Int? }
+    struct Sampler: Decodable {
+        enum Filter: Int, Decodable {
+            case nearest = 9728, linear = 9729
+            case nearestMipNearest = 9984, linearMipNearest, nearestMipLinear, linearMipLinear
+
+            var filter: MTLSamplerMinMagFilter {
+                switch self {
+                case .nearest, .nearestMipNearest, .nearestMipLinear: return .nearest
+                default: return .linear
+                }
+            }
+
+            var mip: MTLSamplerMipFilter {
+                switch self {
+                case .nearest, .linear: return .notMipmapped
+                case .nearestMipNearest, .linearMipNearest: return .nearest
+                case .nearestMipLinear, .linearMipLinear: return .linear
+                }
+            }
+        }
+
+        enum Wrap: Int, Decodable {
+            case clamp = 33071, mirror = 33648, tiled = 10497
+
+            var address: MTLSamplerAddressMode {
+                switch self {
+                case .clamp: return .clampToEdge
+                case .mirror: return .mirrorRepeat
+                case .tiled: return .repeat
+                }
+            }
+        }
+
+        let minFilter, magFilter: Filter?
+        let wrapS, wrapT: Wrap?
+
+        var descriptor: MTLSamplerDescriptor {
+            let state = MTLSamplerDescriptor()
+            state.minFilter = minFilter?.filter ?? .linear
+            state.magFilter = magFilter?.filter ?? .linear
+            state.mipFilter = minFilter?.mip ?? .linear
+            state.sAddressMode = wrapS?.address ?? .repeat
+            state.tAddressMode = wrapT?.address ?? .repeat
+            return state
+        }
+    }
 
     let scene: Int?
     let scenes: [Scene]
@@ -81,6 +169,13 @@ private struct GLTF: Decodable {
     let materials: [Material]?
     let textures: [Texture]?
     let images: [Image]?
+    let samplers: [Sampler]?
+}
+
+private struct RoomImageKey: Hashable {
+    let image: Int
+    let straightRGB: Bool
+    let mipmapped: Bool
 }
 
 func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -> Room {
@@ -131,14 +226,42 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
         }
     }
 
-    // Textures: images in order; texture -> image mapping below.
-    let images = try (gltf.images ?? []).map { image -> MTLTexture in
-        guard let view = image.bufferView else { throw GLBError.format("external image") }
-        return try makeTexture(data: viewBytes(view), device: device, mipmapped: true)
+    // Upload only visible materials. An opaque card needs RGB even at zero alpha.
+    let defaultSampler = GLTF.Sampler(minFilter: nil, magFilter: nil, wrapS: nil, wrapT: nil)
+    var samplers: [Int?: MTLSamplerState] = [:]
+    var images: [RoomImageKey: MTLTexture] = [:]
+
+    func surface(_ index: Int, alpha: RoomAlpha) throws -> (MTLTexture, MTLSamplerState) {
+        if let textures = gltf.textures, !textures.indices.contains(index) { throw GLBError.format("invalid room texture") }
+        let ref = gltf.textures?[index]
+        var spec = defaultSampler
+        if let slot = ref?.sampler {
+            guard let entries = gltf.samplers, entries.indices.contains(slot) else { throw GLBError.format("invalid room sampler") }
+            spec = entries[slot]
+        }
+        let sampler = samplers[ref?.sampler] ?? device.makeSamplerState(descriptor: spec.descriptor)
+        guard let sampler else { throw GLBError.format("room sampler") }
+        samplers[ref?.sampler] = sampler
+
+        let key = RoomImageKey(image: ref?.source ?? 0, straightRGB: alpha == .opaque,
+                               mipmapped: spec.minFilter?.mip != .notMipmapped)
+        if let cached = images[key] { return (cached, sampler) }
+        guard let entries = gltf.images, entries.indices.contains(key.image), let view = entries[key.image].bufferView,
+              gltf.bufferViews.indices.contains(view) else { throw GLBError.format("invalid room image") }
+        let bytes = viewBytes(view)
+        let texture: MTLTexture
+        if alpha == .opaque {
+            texture = try MTKTextureLoader(device: device).newTexture(data: bytes, options: [
+                .SRGB: false, .generateMipmaps: key.mipmapped,
+            ])
+        } else {
+            texture = try makeTexture(data: bytes, device: device, mipmapped: key.mipmapped)
+        }
+        images[key] = texture
+        return (texture, sampler)
     }
 
     var room = Room()
-    room.textures = images
 
     func localMatrix(_ node: GLTF.Node) -> Mat4 {
         if let m = node.matrix { return Mat4(columnMajor: m) }
@@ -149,7 +272,7 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
     }
 
     // A hidden node hides its whole subtree (three.js Object3D.visible).
-    func visit(_ index: Int, parent: Mat4) {
+    func visit(_ index: Int, parent: Mat4) throws {
         if index < visible.count, !visible[index] { return }
         let node = gltf.nodes[index]
         let world = parent * localMatrix(node)
@@ -163,9 +286,9 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
                 let count = positions.count / 3
 
                 let material = primitive.material.flatMap { gltf.materials?[$0] }
-                let transparent = material?.name?.hasSuffix("_transparent") ?? false
+                let alpha = material?.alpha ?? .opaque
                 let textureRef = material?.pbrMetallicRoughness?.baseColorTexture?.index ?? 0
-                let image = gltf.textures?[textureRef].source ?? 0
+                let (texture, sampler) = try surface(textureRef, alpha: alpha)
 
                 // Local bounds centre, as three.js' geometry.boundingSphere.
                 var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
@@ -181,17 +304,20 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
                 let first = room.indices.count
                 room.indices.append(contentsOf: local.map { $0 + base })
                 let c = world * SIMD4((low + high) / 2, 1)
-                room.meshes.append(RoomMesh(firstIndex: first, indexCount: local.count, transparent: transparent,
-                                            texture: image, center: SIMD3(c.x, c.y, c.z)))
+                // glTF flips the front face for a transform with negative determinant.
+                let winding: MTLWinding = world.determinant < 0 ? .clockwise : .counterClockwise
+                room.meshes.append(RoomMesh(firstIndex: first, indexCount: local.count, alpha: alpha,
+                                            cutoff: material?.alphaCutoff ?? RoomAlpha.defaultCutoff, cull: material?.cull ?? .back,
+                                            winding: winding, texture: texture, sampler: sampler, center: SIMD3(c.x, c.y, c.z)))
             }
         }
         for child in node.children ?? [] {
-            visit(child, parent: world)
+            try visit(child, parent: world)
         }
     }
 
     for index in gltf.scenes[gltf.scene ?? 0].nodes ?? [] {
-        visit(index, parent: root)
+        try visit(index, parent: root)
     }
     return room
 }

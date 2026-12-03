@@ -1,7 +1,7 @@
 // gl_shaders.h -- OpenGL ES 3.0 (GLSL ES 300) ports of onp_shaders.h (HLSL).
 //
 // The colour math is copied verbatim from the D3D/Metal/three.js builds:
-//   room:  premultiplied texel; cutout un-premultiplies (rgb/a) at alphaTest 0.5
+//   room:  cutout tests the material cutoff and un-premultiplies the surviving texel
 //   spine: premultiplied texel * premultiplied vertex colour, tint black
 //   final: CSS filter saturate(1.04) brightness(1.02) contrast(1.02)
 //
@@ -14,59 +14,64 @@
 
 namespace onp {
 
-// ---- Sky: full-screen triangle gradient (gl_VertexID) ----
-inline const char* kGlSkyVS = R"(#version 300 es
-out mediump float vT;
-void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    gl_Position = vec4(p * 2.0 - 1.0, 1.0, 1.0);
-    vT = 1.0 - p.y;                 // 0 at the top (matches skyVertex)
-}
-)";
-
-inline const char* kGlSkyFS = R"(#version 300 es
-precision mediump float;
-in float vT;
-out vec4 fragColor;
-void main() {
-    vec3 top    = vec3(246.0, 185.0, 221.0) / 255.0;
-    vec3 mid    = vec3(243.0, 198.0, 230.0) / 255.0;
-    vec3 bottom = vec3(191.0, 234.0, 244.0) / 255.0;
-    vec3 c = vT < 0.45 ? mix(top, mid, vT / 0.45)
-                       : mix(mid, bottom, (vT - 0.45) / 0.55);
-    fragColor = vec4(c, 1.0);
-}
-)";
-
 // ---- Room (world-space verts) ----
 inline const char* kGlRoomVS = R"(#version 300 es
+#if defined(ROOM_MASK_PASS) && defined(GL_OES_shader_multisample_interpolation)
+#extension GL_OES_shader_multisample_interpolation : require
+#define ROOM_UV sample
+#else
+#define ROOM_UV
+#endif
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec2 aUV;
+layout(location = 2) in float aCutoff;
+flat out highp float vCutoff;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
-out vec2 vUV;
+ROOM_UV out highp vec2 vUV;
 void main() {
+    vCutoff = aCutoff;
     gl_Position = uViewProjection * (uModel * vec4(aPosition, 1.0));
     vUV = aUV;
 }
 )";
 
-// "_material": Unlit/Transparent Cutout (alphaTest 0.5), premultiplied texels.
+// Evaluate the authored mask at MSAA sample positions when GLES exposes them.
 inline const char* kGlRoomCutoutFS = R"(#version 300 es
-precision mediump float;
-in vec2 vUV;
+#ifdef GL_OES_shader_multisample_interpolation
+#extension GL_OES_shader_multisample_interpolation : require
+sample in highp vec2 vUV;
+#else
+in highp vec2 vUV;
+#endif
+precision highp float;
+flat in highp float vCutoff;
 uniform sampler2D uTex;
+uniform bool uMultisampled;
 out vec4 fragColor;
 void main() {
     vec4 t = texture(uTex, vUV);
-    if (t.a < 0.5) discard;
-    fragColor = vec4(t.rgb / t.a, 1.0);
+    if (vCutoff < 0.0) {
+        fragColor = vec4(t.rgb, 1.0);
+        return;
+    }
+
+    float coverage = step(vCutoff, t.a);
+#ifndef GL_OES_shader_multisample_interpolation
+    // GLES 3.0 can distribute a filtered silhouette over the multisample target.
+    float width = fwidth(t.a);
+    if (uMultisampled && width > 0.0 && t.a > 0.0 && t.a < 1.0) {
+        coverage = clamp((t.a - vCutoff) / width + 0.5, 0.0, 1.0);
+    }
+#endif
+    if (coverage == 0.0) { discard; }
+    fragColor = vec4(t.rgb / max(t.a, 1.0 / 65535.0), coverage);
 }
 )";
 
 // "_transparent": Unlit/Transparent, premultiplied output (ONE, 1-SRC_ALPHA).
 inline const char* kGlRoomTransparentFS = R"(#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUV;
 uniform sampler2D uTex;
 out vec4 fragColor;

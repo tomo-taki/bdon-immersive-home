@@ -7,6 +7,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.service.wallpaper.WallpaperService;
 import android.view.SurfaceHolder;
 
@@ -42,10 +43,7 @@ public final class BdonWallpaperService extends WallpaperService {
         return new BdonEngine();
     }
 
-    // Screen-off shuffle de-dup: SCREEN_OFF reaches every engine (home + lock) in
-    // this one process. The first to arrive within a short window claims the pick;
-    // the rest defer to the broadcast the winner sends, so all engines converge on
-    // ONE scene instead of each rolling its own random one.
+    // Interval timers on the home and lock engines can fire together.
     private static final Object SHUFFLE_LOCK = new Object();
     private static long lastShufflePickAt = 0L;
     private static boolean claimShufflePick() {
@@ -57,11 +55,7 @@ public final class BdonWallpaperService extends WallpaperService {
         }
     }
 
-    // The next scene, pre-picked once (shared by home + lock) while the screen is
-    // ON so both engines preload and later swap to the SAME scene. Null = not armed.
-    private static volatile String sPendingNext = null;
-    private static String pendingNext() { return sPendingNext; }
-    private static void setPendingNext(String v) { sPendingNext = v; }
+    private final WakeShuffle wakeShuffle = new WakeShuffle();
 
     final class BdonEngine extends Engine
             implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -69,6 +63,7 @@ public final class BdonWallpaperService extends WallpaperService {
         private long handle;
         private Prefs prefs;
         private SpotIndex index;
+        private final PlaybackVisibility playback = new PlaybackVisibility();
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final ShuffleTimer shuffleTimer = new ShuffleTimer(new ShuffleTimer.Queue() {
             @Override public void post(Runnable task, long delayMs) {
@@ -97,6 +92,10 @@ public final class BdonWallpaperService extends WallpaperService {
             pushSettings();
             scheduleShuffle();
             registerScreenReceiver();
+            PowerManager power = getSystemService(PowerManager.class);
+            if (power.isInteractive()) {
+                updatePlayback(PlaybackVisibility.Event.SCREEN_ON);
+            }
             registerSettingsReceiver();
         }
 
@@ -150,17 +149,22 @@ public final class BdonWallpaperService extends WallpaperService {
             if (screenReceiver != null) return;
             screenReceiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context ctx, Intent intent) {
+                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                        wakeShuffle.screenOn();
+                        updatePlayback(PlaybackVisibility.Event.SCREEN_ON);
+                        return;
+                    }
                     if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
+                    updatePlayback(PlaybackVisibility.Event.SCREEN_OFF);
                     if (!prefs.shuffle()) return;
                     if (prefs.shuffleMode() != Prefs.SHUFFLE_MODE_SCREEN_ON) return;
                     if (index == null || index.size() < 2) return;
                     // The single pre-picked next scene (armed while ON). Fall back to
                     // an immediate pick if arming has not run yet.
-                    String next = pendingNext();
-                    if (next == null || next.equals(prefs.spotDir())) {
-                        next = index.randomDirExcept(prefs.spotDir());
+                    String next = wakeShuffle.forWake(prefs.spotDir(), index::randomDirExcept);
+                    if (next == null) {
+                        return;
                     }
-                    if (next == null) return;
                     // Swap THIS engine's surface to the preloaded scene NOW (before the
                     // panel goes dark). If its preload matched `next` the swap is a
                     // pointer flip; otherwise the native side loads it here off-screen.
@@ -168,18 +172,18 @@ public final class BdonWallpaperService extends WallpaperService {
                     NativeWallpaper.nativePrepareForScreenOff(handle); // swap + draw t=0 frame
                     // One engine persists + broadcasts so every engine's Prefs converge
                     // on the same scene, and arms the FOLLOWING scene's preload.
-                    if (claimShufflePick()) {
+                    if (!next.equals(prefs.spotDir())) {
                         prefs.setSpotDirNow(next);
                         Intent b = new Intent(ACTION_SETTINGS_CHANGED);
                         b.setPackage(getPackageName());
                         b.putExtra(EXTRA_SPOT_DIR, next);
                         sendBroadcast(b);
-                        setPendingNext(null);   // consumed; re-armed after the new scene applies
                     }
                 }
             };
             IntentFilter f = new IntentFilter();
             f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
             // Registered on the service Context so it lives for the engine's lifetime.
             BdonWallpaperService.this.registerReceiver(screenReceiver, f);
         }
@@ -190,12 +194,10 @@ public final class BdonWallpaperService extends WallpaperService {
         private void armPreload() {
             if (!prefs.shuffle() || prefs.shuffleMode() != Prefs.SHUFFLE_MODE_SCREEN_ON) return;
             if (index == null || index.size() < 2) return;
-            String next = pendingNext();
-            if (next == null || next.equals(prefs.spotDir())) {
-                next = index.randomDirExcept(prefs.spotDir());
-                setPendingNext(next);
+            String next = wakeShuffle.preload(prefs.spotDir(), index::randomDirExcept);
+            if (next != null) {
+                NativeWallpaper.nativeSetNextSpot(handle, next);
             }
-            if (next != null) NativeWallpaper.nativeSetNextSpot(handle, next);
         }
 
         @Override
@@ -220,21 +222,28 @@ public final class BdonWallpaperService extends WallpaperService {
         @Override
         public void onVisibilityChanged(boolean visible) {
             super.onVisibilityChanged(visible);
-            NativeWallpaper.nativeSetVisible(handle, visible);
-            shuffleTimer.setVisibility(visible
-                    ? ShuffleTimer.Visibility.VISIBLE : ShuffleTimer.Visibility.HIDDEN);
-            if (visible) {
-                // Reconcile from the single source: re-read prefs (a broadcast may
-                // have arrived while this engine was paused) and re-push, so home and
-                // lock always show the same, current scene when shown.
-                prefs.unregisterListener(this);
-                prefs = new Prefs(BdonWallpaperService.this);
-                prefs.registerListener(this);
-                pushSettings();
-                scheduleShuffle();
-            } else {
-                shuffleTimer.stop();
+            updatePlayback(visible ? PlaybackVisibility.Event.SHOWN : PlaybackVisibility.Event.HIDDEN);
+        }
+
+        private void updatePlayback(PlaybackVisibility.Event event) {
+            PlaybackVisibility.Change change = playback.update(event);
+            if (change == PlaybackVisibility.Change.NONE) {
+                return;
             }
+            if (change == PlaybackVisibility.Change.PAUSE) {
+                NativeWallpaper.nativeSetVisible(handle, false);
+                shuffleTimer.setVisibility(ShuffleTimer.Visibility.HIDDEN);
+                return;
+            }
+
+            // Apply the selected spot before the render thread draws its opening frame.
+            prefs.unregisterListener(this);
+            prefs = new Prefs(BdonWallpaperService.this);
+            prefs.registerListener(this);
+            pushSettings();
+            NativeWallpaper.nativeSetVisible(handle, true);
+            shuffleTimer.setVisibility(ShuffleTimer.Visibility.VISIBLE);
+            scheduleShuffle();
         }
 
         @Override
