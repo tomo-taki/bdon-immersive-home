@@ -74,9 +74,15 @@ Java_com_bdon_immersivehome_NativeWallpaper_nativeSetVisible(JNIEnv*, jclass, jl
 }
 
 JNIEXPORT void JNICALL
-Java_com_bdon_immersivehome_NativeWallpaper_nativeSetOffset(JNIEnv*, jclass, jlong handle, jfloat xOffset) {
+Java_com_bdon_immersivehome_NativeWallpaper_nativeSetPage(JNIEnv*, jclass, jlong handle, jfloat position) {
     auto* e = reinterpret_cast<Engine*>(handle);
-    if (e) e->setOffset(xOffset);
+    if (e) { e->setPage(position); }
+}
+
+JNIEXPORT void JNICALL
+Java_com_bdon_immersivehome_NativeWallpaper_nativeSetTilt(JNIEnv*, jclass, jlong handle, jfloat yaw, jfloat pitch) {
+    auto* e = reinterpret_cast<Engine*>(handle);
+    if (e) { e->setTilt({yaw, pitch}); }
 }
 
 JNIEXPORT void JNICALL

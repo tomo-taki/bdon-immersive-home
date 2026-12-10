@@ -13,7 +13,15 @@ permissions:
 
 jobs:
   render:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -23,7 +31,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = 'BDONImmersiveHome-win-x64.zip'
+          $archive = 'BDONImmersiveHome-win-${{ matrix.arch }}.zip'
           gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --dir package --pattern $archive --pattern SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
 
@@ -37,9 +45,9 @@ jobs:
           $app = (Resolve-Path package/unpacked/BDONImmersiveHome/BDONImmersiveHome.exe).Path
           $images = New-Item -ItemType Directory images
           Add-Type -AssemblyName System.Drawing
-          foreach ($characters in 0, 1) {
-            $path = Join-Path $images.FullName "characters-$characters.png"
-            $process = Start-Process $app -ArgumentList @('--snapshot', $path, '640', '360', '30001', "$characters") -PassThru
+          function Render-Spot($id, $characters) {
+            $path = Join-Path $images.FullName "$id-$characters.png"
+            $process = Start-Process $app -ArgumentList @('--snapshot', $path, '640', '360', "$id", "$characters") -PassThru
             if (-not $process.WaitForExit(120000)) {
               $process.Kill()
               throw 'Rendering timed out'
@@ -55,12 +63,22 @@ jobs:
                 }
               }
               if ($colors.Count -lt 20) { throw 'Rendered image is blank' }
-              Write-Output "Rendered characters=$characters, sampled colors=$($colors.Count)"
+              Write-Output "Rendered $id characters=$characters, sampled colors=$($colors.Count)"
             } finally {
               $image.Dispose()
             }
           }
-          if ((Get-FileHash images/characters-0.png).Hash -eq (Get-FileHash images/characters-1.png).Hash) {
+
+          $catalog = Join-Path (Split-Path $app) 'data/spots/index.json'
+          $spots = Get-Content $catalog -Raw -Encoding utf8 | ConvertFrom-Json
+          $ids = @($spots.id | Sort-Object -Unique)
+          if (!$ids.Count -or $ids.Count -ne $spots.Count) { throw 'Invalid scene catalog' }
+          foreach ($id in $ids) {
+            if ($id -notmatch '^[0-9]+$') { throw 'Invalid scene ID' }
+            Render-Spot $id 1
+          }
+          Render-Spot 30001 0
+          if ((Get-FileHash images/30001-0.png).Hash -eq (Get-FileHash images/30001-1.png).Hash) {
             throw 'Character visibility did not change the image'
           }
 
@@ -68,6 +86,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-render
+          name: windows-render-${{ matrix.arch }}
           path: images/*.png
           if-no-files-found: warn

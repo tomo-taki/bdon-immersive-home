@@ -28,9 +28,29 @@ import sys
 from pathlib import Path
 
 from studio_table import STUDIO, studio_room
+from office_table import OFFICE, NYAMU_ROOM, NYAMU_SPOT, NYAMU_LEG, LEG_ORDER, office_room
 
 # Room prefix home_00N_* -> band.
 BANDS = {1: "MyGO!!!!!", 2: "Ave Mujica", 3: "夢限大みゅーたいぷ", 4: "millsage", 5: "一家Dumb Rock!"}
+
+# Cached exports omit two animation links. Preserve each active child
+# renderer's own Unity transform and sorting order until re-export.
+CHILD_RENDERERS = {
+    ("home_004_millsage_02_garage_0101_01", "Hotaru_back",
+     "04_millsage_01_garage_01_hotaru_back_SkeletonData"): (2, (
+        0.056548330932855606, 0.0, 0.0, 0.0,
+        0.0, 0.056703340262174606, 0.0, 0.0,
+        0.0, 0.0, 0.055467113852500916, 0.0,
+        -1.8482999801635742, 1.6021000146865845, 5.000999927520752, 1.0,
+    )),
+    ("home_004_millsage_02_cafe_0101_03", "Hotaru_back_2",
+     "04_millsage_02_cafe_03_hotaru_back_2_SkeletonData"): (1, (
+        0.054123301059007645, 0.0, 0.0, 0.0,
+        0.0, 0.056334292124656876, 0.020047016404478233, 0.0,
+        0.0, -0.018145525952692147, 0.05099089755551619, 0.0,
+        -1.6808099746704102, 1.6948399543762207, 5.0772199630737305, 1.0,
+    )),
+}
 
 
 def resolve_skeleton(char: dict, skeletons: dict):
@@ -46,8 +66,16 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
     spot = json.loads((spot_dir / "spot.json").read_text())
     home = json.loads((src / "host.json").read_text())["home"]
     room = json.loads((spot_dir / "room.json").read_text())["backgroundKey"].split("/")[1]
+    source_room = room
+    if room == OFFICE and spot_id == NYAMU_SPOT:
+        room = NYAMU_ROOM
 
     target = out / room / spot_id
+    previous = out / source_room / spot_id
+    if room != source_room and previous.is_dir() and not target.exists():
+        # Keep the existing camera cover when splitting this scene's room.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        previous.rename(target)
     target.mkdir(parents=True, exist_ok=True)
     skeletons = {s["name"]: s for s in spot["skeletons"]}
     order = {c["path"]: c["sortingOrder"] for c in home["spineCharacters"]}
@@ -55,30 +83,35 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
     by_name = {c["path"].split("/")[-1]: c for c in spot["spineCharacters"]}
     characters, skipped = [], []
     for char in spot["spineCharacters"]:
+        name = char["path"].split("/")[-1]
         skel = resolve_skeleton(char, skeletons)
         files = [skel["skeleton"], *skel["atlases"]] if skel else []
         world = char.get("world")
-        # The export sometimes drops a split-off part ("Hotaru_back": legs, hip)
-        # with no world, skeletonData or sortingOrder, although the Spot lists its
-        # skeleton. Parts share their owner's skeleton space (Hotaru/Hotaru_back
-        # carry identical worlds wherever both are exported), so borrow it and
-        # draw just behind the owner.
-        base = re.sub(r"_back(_\d+)?$", "", char["path"].split("/")[-1])
-        owner = by_name.get(base) if base != char["path"].split("/")[-1] else None
+        child = skel and CHILD_RENDERERS.get((src.name, name, skel["name"]))
+        if not world and child:
+            order[char["path"]], world = child
+
+        # Fall back to the owner only when no child transform is available.
+        base = re.sub(r"_back(_\d+)?$", "", name)
+        owner = by_name.get(base) if base != name else None
         if not world and skel and owner and owner.get("world"):
             world = owner["world"]
             order[char["path"]] = order.get(owner["path"], 0) - 1
-            print(f"  {char['path'].split('/')[-1]}: world missing in export, using {base}'s")
+            print(f"  {name}: world missing in export, using {base}'s")
         # No world matrix: the object is inactive in this situation and never drawn.
         if not world or not skel or not all((spot_dir / "spine" / f).exists() for f in files):
-            skipped.append(char["path"].split("/")[-1])
+            skipped.append(name)
             continue
         for file in files:
             shutil.copy(spot_dir / "spine" / file, target / file)
         # Empty _animationName = SkeletonAnimation shows the setup pose (Unity behaviour).
         anim = char.get("animation") or {"_animationName": "home_start", "loop": 0}
+        draw_order = order.get(char["path"], 0)
+        if room == NYAMU_ROOM and name == NYAMU_LEG:
+            # Draw after Uika's chair/shadow layer, while retaining room depth tests.
+            draw_order = LEG_ORDER
         characters.append({
-            "name": char["path"].split("/")[-1],
+            "name": name,
             "skeleton": skel["skeleton"],
             "atlas": skel["atlases"][0],
             "scale": skel["scale"],
@@ -88,7 +121,7 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
             # (50007 Chieri_shadow) fades in from alpha 0, so looping it
             # blinked the shadow every 1.78 s over the pillar.
             "loop": bool(anim["loop"]) and anim["_animationName"] != "home_start",
-            "order": order.get(char["path"], 0),
+            "order": draw_order,
         })
 
     # Atlas pages (PNG) named inside each atlas.
@@ -110,6 +143,8 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
     room_file = out / room / "room.glb"
     if room == STUDIO:
         studio_room(spot_dir / "room.glb", room_file)
+    elif source_room == OFFICE:
+        office_room(spot_dir / "room.glb", room_file, out / OFFICE / "room.glb")
     elif not room_file.exists():
         shutil.copy(spot_dir / "room.glb", room_file)
 

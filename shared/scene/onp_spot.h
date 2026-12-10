@@ -222,7 +222,8 @@ inline Vec3 lookDirection(const SpotPose& pose) {
     return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
 }
 
-inline SpotPose shiftedPose(const SpotPose& base, float px, float py, const SpotSituation& s, float aspect) {
+inline SpotPose shiftedPose(const SpotPose& base, float px, float py, const SpotSituation& s, float aspect,
+                            Vec2 tilt = {}) {
     float extraV = std::fmax(0.0f, (base.fov - s.fieldOfView) / 2.0f);
     auto halfH = [](float fov, float a) { return std::atan(std::tan(fov * kDeg / 2.0f) * a) / kDeg; };
     float extraH = std::fmax(0.0f, halfH(base.fov, aspect) - halfH(s.fieldOfView, kWideAspect));
@@ -230,6 +231,8 @@ inline SpotPose shiftedPose(const SpotPose& base, float px, float py, const Spot
     SpotPose pose = base;
     pose.yaw = px >= 0 ? px * limit(s.maxRightShift, extraH) : px * limit(s.maxLeftShift, extraH);
     pose.pitch = py >= 0 ? py * limit(s.maxUpShift, extraV) : py * limit(s.maxDownShift, extraV);
+    pose.yaw += tilt.x;
+    pose.pitch += tilt.y;
 
     // CalculateOrbitPosition follows the current forward, including signed radii.
     pose.position = s.defaultPositionOffset - lookDirection(pose) * s.orbitRatio;
@@ -249,7 +252,7 @@ struct CameraMatrices {
 };
 
 inline CameraMatrices spotCamera(const SpotData& data, float width, float height,
-                                 float px = 0, float py = 0) {
+                                 float px = 0, float py = 0, Vec2 tilt = {}) {
     const SpotSituation& s = data.situation;
     float fov = fitFov(s, width, height);
     SpotPose base = defaultPose(s, fov);
@@ -264,7 +267,7 @@ inline CameraMatrices spotCamera(const SpotData& data, float width, float height
     };
 
     CameraMatrices out;
-    out.view = viewOf(shiftedPose(base, px, py, s, aspect));
+    out.view = viewOf(shiftedPose(base, px, py, s, aspect, tilt));
     out.projection = perspective(zoomedFov, aspect, data.camera.nearZ, data.camera.farZ);
     out.sortViewProjection = out.projection * viewOf(shiftedPose(base, 0, 0, s, aspect));
     out.fov = zoomedFov;

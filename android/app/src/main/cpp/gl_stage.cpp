@@ -118,7 +118,9 @@ static Resident makeResident(const SpotCharacter& ch, SBDrawable* drawable, cons
 
 Stage::Stage(const std::string& spotsDir, const std::string& dir) : dir(dir) {
     std::string spotDir = spotsDir + "/" + dir;
-    data = loadSpotData(spotDir + "/spot.json");
+    const auto spot = json::parse(readFile(spotDir + "/spot.json"));
+    data = parseSpotData(spot);
+    gyro = GyroMotion::fromJson(spot.at("situation"));
     data.cover = loadCoverTable(spotDir + "/cover.json");
 
     std::string roomFolder = dir.substr(0, dir.find('/'));

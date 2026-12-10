@@ -2,8 +2,7 @@
 // render thread, driving GLContext/GLTarget/Stage. Reproduces the desktop
 // builds' behaviour: 30 fps while the camera or an animation is moving, 5 fps
 // after 30 idle frames, paused when the surface is gone or the engine is
-// invisible. Parallax comes from onOffsetsChanged (home-screen swipe) instead
-// of the cursor, smoothed with the same 0.06 factor.
+// invisible. Home-page motion and device tilt share the orbit camera.
 //
 // All GL/EGL work happens on the render thread. The JNI layer posts state
 // changes (surface, visibility, offset, settings, spot) under a mutex; the loop
@@ -91,10 +90,16 @@ public:
         cv_.notify_all();
     }
 
-    // xOffset 0..1 from onOffsetsChanged -> target parallax -1..1 on X.
-    void setOffset(float xOffset) {
+    void setPage(float position) {
         std::lock_guard<std::mutex> lk(mtx_);
-        targetParallaxX_ = xOffset * 2.0f - 1.0f;
+        targetParallaxX_ = position;
+        wake_ = true;
+        cv_.notify_all();
+    }
+
+    void setTilt(Vec2 degrees) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        targetTilt_ = degrees;
         wake_ = true;
         cv_.notify_all();
     }
@@ -136,6 +141,10 @@ public:
     }
 
 private:
+    static constexpr float kPageBlend = 0.24f;
+    static constexpr float kTiltBlend = 0.06f;
+    static constexpr float kCameraStepSquared = 1e-8f;
+
     void renderLoop() {
         int idleFrames = 0;
         FrameClock clock;
@@ -147,6 +156,7 @@ private:
             bool surfaceDirty, visible;
             EngineSettings settings;
             float targetX;
+            Vec2 targetTilt;
             std::string wantNext;
             std::string swapTarget;
             uint64_t swapTicket = 0;
@@ -166,6 +176,7 @@ private:
                 settingsDirty_ = false;
                 settings = settings_;
                 targetX = targetParallaxX_;
+                targetTilt = targetTilt_;
                 if (preloadPending_) {
                     wantNext = wantNextDir_;
                 }
@@ -247,13 +258,20 @@ private:
                 clock.reset();
                 idleFrames = 0;
                 stage_->resetToStart();
+                tilt_ = {};
                 LOGI("visible replay -> %s at t=0", loadedDir_.c_str());
             }
 
-            // Smooth parallax toward target (same 0.06 factor & 1e-8 step test).
-            float dx = (targetX - parallaxX_) * 0.06f;
+            // Smooth physical attitude after mapping it to scene angles.
+            Vec2 tilt = stage_->tiltAngles(targetTilt);
+            float dx = (targetX - parallaxX_) * kPageBlend;
+            float dyaw = (tilt.x - tilt_.x) * kTiltBlend;
+            float dpitch = (tilt.y - tilt_.y) * kTiltBlend;
             parallaxX_ += dx;
-            bool cameraMoving = (dx * dx > 1e-8f);
+            tilt_.x += dyaw;
+            tilt_.y += dpitch;
+            bool cameraMoving = (parallaxEnabled_ ? dx * dx : 0) + dyaw * dyaw
+                    + dpitch * dpitch > kCameraStepSquared;
 
             double delta = clock.tick(nowSeconds());
 
@@ -382,6 +400,7 @@ private:
         stage_->setHiddenMembers(s.hiddenMembers);
         stage_->resetToStart();
         parallaxX_ = 0.0f;
+        tilt_ = {};
         // Draw exactly one frame of the new scene's first frame into the surface.
         renderOnce(s);
         LOGI("screen-off swap -> %s drawn at t=0", loadedDir_.c_str());
@@ -411,8 +430,9 @@ private:
     void renderOnce(const EngineSettings& s) {
         if (!stage_ || width_ <= 0 || height_ <= 0) return;
         float aspect = (float)width_ / (float)height_;
-        float px = parallaxEnabled_ ? parallaxX_ * portraitParallaxScale(aspect) : 0.0f;
-        auto cam = spotCamera(stage_->data, (float)width_, (float)height_, px, 0.0f);
+        float page = parallaxEnabled_ ? parallaxX_ : 0.0f;
+        float px = page * portraitParallaxScale(aspect);
+        auto cam = spotCamera(stage_->data, (float)width_, (float)height_, px, 0.0f, tilt_);
 
         // Portrait crop-to-fill: cover.json only measures aspects >= 0.5625, so a
         // phone narrower than that (9:19.5 = 0.4615, 9:20 = 0.45) gets zoom 1.0 and
@@ -425,6 +445,11 @@ private:
             cam.sortViewProjection.c[0].x *= extra; cam.sortViewProjection.c[1].y *= extra;
         }
 
+        // Pan within the portrait crop when the scene barely permits rotation.
+        // Keep tilt and the transparent sorting camera independent of page motion.
+        if (parallaxEnabled_) {
+            cam.projection.c[2].x += pagePan(stage_->data, cam.projection, aspect, page, px);
+        }
         drawStage(ctx_, target_, *stage_, cam.view, cam.projection, cam.sortViewProjection,
                   s.showCharacters, 0);
         egl_.swap();
@@ -528,6 +553,7 @@ private:
     bool settingsDirty_ = false;
     bool wake_ = false;
     float targetParallaxX_ = 0.0f;
+    Vec2 targetTilt_;
     EngineSettings settings_;
 
     // Screen-on-shuffle preload/swap handshake (JNI thread <-> render thread).
@@ -548,6 +574,7 @@ private:
     std::string nextDir_;                  // dir nextStage_ was built for
     int width_ = 0, height_ = 0;
     float parallaxX_ = 0.0f;
+    Vec2 tilt_;
     bool parallaxEnabled_ = true;
     bool settingsApplied_ = false;   // no scene is presented until host pushes real settings
 };

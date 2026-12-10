@@ -8,6 +8,7 @@
     <string name="scene">장면</string>
     <string name="show_characters">캐릭터 표시</string>
     <string name="parallax">스와이프로 시점 이동</string>
+    <string name="gyroscope">기울여 시점 이동 (자이로스코프)</string>
     <string name="shuffle">장면 셔플</string>
     <string name="shuffle_interval">변경 주기</string>
     <string name="shuffle_mode">셔플 방식</string>

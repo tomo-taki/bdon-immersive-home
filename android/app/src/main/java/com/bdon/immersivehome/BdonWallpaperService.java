@@ -1,24 +1,34 @@
 package com.bdon.immersivehome;
 
+import android.app.KeyguardManager;
+import android.app.WallpaperManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.service.wallpaper.WallpaperService;
+import android.view.Display;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
+import android.view.ViewConfiguration;
 
 /**
  * Live wallpaper service. Each Engine owns one native onp::Engine (EGL + GLES3
  * renderer on its own thread). Android lifecycle callbacks are forwarded to the
- * native side; parallax comes from onOffsetsChanged (home-screen swipe). The
+ * native side, along with launcher scroll and device attitude. The
  * shuffle timer lives here in Java and rotates the spot from the extracted index.
  */
 public final class BdonWallpaperService extends WallpaperService {
     private static final long MINUTE_MS = 60_000L;
+    private static final long OFFSET_GRACE_MS = 180;
+    private static final int TOUCH_SLOP_MULTIPLIER = 4;
 
     /**
      * Explicit in-app broadcast SettingsActivity sends after writing any pref, so
@@ -65,6 +75,21 @@ public final class BdonWallpaperService extends WallpaperService {
         private SpotIndex index;
         private final PlaybackVisibility playback = new PlaybackVisibility();
         private final Handler handler = new Handler(Looper.getMainLooper());
+        private final PageMotion pages = new PageMotion();
+        private final Runnable applySwipe = () -> {
+            if (!homeSurface()) {
+                pages.cancel();
+                return;
+            }
+            pages.settleSwipe();
+            pushPage();
+        };
+        private KeyguardManager keyguard;
+        private TiltSensor tilt;
+        private boolean playing;
+        private boolean hasSurface;
+        private boolean swipeEnabled;
+        private int swipeDistance;
         private final ShuffleTimer shuffleTimer = new ShuffleTimer(new ShuffleTimer.Queue() {
             @Override public void post(Runnable task, long delayMs) {
                 handler.postDelayed(task, delayMs);
@@ -86,9 +111,17 @@ public final class BdonWallpaperService extends WallpaperService {
             String spotsDir = Assets.ensureExtracted(BdonWallpaperService.this);
             index = SpotIndex.load(spotsDir);
             prefs = new Prefs(BdonWallpaperService.this);
+            prefs.restoreSpot(index);
             prefs.registerListener(this);
 
             handle = NativeWallpaper.nativeCreate(spotsDir);
+            keyguard = getSystemService(KeyguardManager.class);
+            Context displayContext = Build.VERSION.SDK_INT >= 30 ? getDisplayContext() : BdonWallpaperService.this;
+            DisplayManager displays = getSystemService(DisplayManager.class);
+            Display display = Build.VERSION.SDK_INT >= 30
+                    ? displayContext.getDisplay() : displays.getDisplay(Display.DEFAULT_DISPLAY);
+            tilt = new TiltSensor(getSystemService(SensorManager.class), display, this::pushTilt);
+            swipeDistance = ViewConfiguration.get(displayContext).getScaledTouchSlop() * TOUCH_SLOP_MULTIPLIER;
             pushSettings();
             scheduleShuffle();
             registerScreenReceiver();
@@ -204,6 +237,8 @@ public final class BdonWallpaperService extends WallpaperService {
         public void onSurfaceCreated(SurfaceHolder holder) {
             super.onSurfaceCreated(holder);
             NativeWallpaper.nativeSetSurface(handle, holder.getSurface());
+            hasSurface = true;
+            refreshMotion();
         }
 
         @Override
@@ -215,6 +250,8 @@ public final class BdonWallpaperService extends WallpaperService {
 
         @Override
         public void onSurfaceDestroyed(SurfaceHolder holder) {
+            hasSurface = false;
+            refreshMotion();
             NativeWallpaper.nativeSetSurface(handle, null);
             super.onSurfaceDestroyed(holder);
         }
@@ -231,6 +268,8 @@ public final class BdonWallpaperService extends WallpaperService {
                 return;
             }
             if (change == PlaybackVisibility.Change.PAUSE) {
+                playing = false;
+                refreshMotion();
                 NativeWallpaper.nativeSetVisible(handle, false);
                 shuffleTimer.setVisibility(ShuffleTimer.Visibility.HIDDEN);
                 return;
@@ -240,6 +279,7 @@ public final class BdonWallpaperService extends WallpaperService {
             prefs.unregisterListener(this);
             prefs = new Prefs(BdonWallpaperService.this);
             prefs.registerListener(this);
+            playing = true;
             pushSettings();
             NativeWallpaper.nativeSetVisible(handle, true);
             shuffleTimer.setVisibility(ShuffleTimer.Visibility.VISIBLE);
@@ -249,11 +289,92 @@ public final class BdonWallpaperService extends WallpaperService {
         @Override
         public void onOffsetsChanged(float xOffset, float yOffset, float xStep, float yStep,
                                      int xPixels, int yPixels) {
-            NativeWallpaper.nativeSetOffset(handle, xOffset);
+            pages.offset(xOffset, xStep);
+            pushPage();
+        }
+
+        @Override
+        public void onTouchEvent(MotionEvent event) {
+            if (!swipeEnabled) {
+                cancelSwipe();
+                return;
+            }
+            if (event.getPointerCount() != 1) {
+                cancelSwipe();
+                return;
+            }
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (homeSurface()) {
+                        pages.begin(event.getX(), event.getY());
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    pages.end(event.getX(), event.getY(), swipeDistance);
+                    // Let a launcher's page animation deliver its real offset first.
+                    handler.removeCallbacks(applySwipe);
+                    handler.postDelayed(applySwipe, OFFSET_GRACE_MS);
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    cancelSwipe();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private boolean homeSurface() {
+            if (isPreview() || (Build.VERSION.SDK_INT >= 34
+                    && (getWallpaperFlags() & WallpaperManager.FLAG_SYSTEM) == 0)) {
+                return false;
+            }
+            return keyguard == null || !keyguard.isKeyguardLocked();
+        }
+
+        private void pushPage() {
+            if (handle != 0) {
+                NativeWallpaper.nativeSetPage(handle, pages.position());
+            }
+        }
+
+        private void pushTilt(float yaw, float pitch) {
+            if (handle != 0) {
+                NativeWallpaper.nativeSetTilt(handle, yaw, pitch);
+            }
+        }
+
+        private void cancelSwipe() {
+            handler.removeCallbacks(applySwipe);
+            pages.cancel();
+        }
+
+        private void refreshMotion() {
+            boolean active = playing && hasSurface;
+            boolean swipe = active && prefs.parallax() && !isPreview()
+                    && (Build.VERSION.SDK_INT < 34 || (getWallpaperFlags() & WallpaperManager.FLAG_SYSTEM) != 0);
+            if (swipe != swipeEnabled) {
+                swipeEnabled = swipe;
+                setTouchEventsEnabled(swipeEnabled);
+                if (!swipeEnabled) {
+                    cancelSwipe();
+                }
+            }
+            if (active && prefs.gyroscope()) {
+                tilt.start();
+            } else {
+                tilt.stop();
+            }
+        }
+
+        @Override
+        public void onWallpaperFlagsChanged(int which) {
+            refreshMotion();
         }
 
         @Override
         public void onDestroy() {
+            playing = false;
+            refreshMotion();
             shuffleTimer.stop();
             if (screenReceiver != null) {
                 try { BdonWallpaperService.this.unregisterReceiver(screenReceiver); }
@@ -279,6 +400,7 @@ public final class BdonWallpaperService extends WallpaperService {
         private void pushSettings() {
             NativeWallpaper.nativeSetSettings(handle, prefs.spotDir(), prefs.showCharacters(),
                     prefs.parallax(), new String[0]);
+            refreshMotion();
             // With screen-on shuffle, immediately begin pre-loading the next scene so
             // it is ready (built off the hot path) before the next SCREEN_OFF.
             armPreload();

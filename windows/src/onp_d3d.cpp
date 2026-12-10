@@ -359,12 +359,16 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     dc->PSSetShader(c.roomCutoutPS, nullptr, 0);
     setUniforms(c, viewProjection, Mat4::identity());
     dc->VSSetConstantBuffers(0, 1, &c.uniforms);
-    for (const auto& mesh : stage.room.meshes) {
-        if (mesh.transparent) { continue; }
-        dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
-        dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
-        dc->PSSetShaderResources(0, 1, &stage.roomTextures[mesh.texture]);
-        dc->DrawIndexed((UINT)mesh.indexCount, (UINT)mesh.firstIndex, 0);
+    // Decorations test the completed room depth without masking later residents.
+    for (RoomDepth pass : {RoomDepth::write, RoomDepth::read}) {
+        dc->OMSetDepthStencilState(pass == RoomDepth::write ? c.depthWrite : c.depthTest, 0);
+        for (const auto& mesh : stage.room.meshes) {
+            if (mesh.transparent || mesh.depth != pass) { continue; }
+            dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
+            dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
+            dc->PSSetShaderResources(0, 1, &stage.roomTextures[mesh.texture]);
+            dc->DrawIndexed((UINT)mesh.indexCount, (UINT)mesh.firstIndex, 0);
+        }
     }
 
     // 3. Transparent list, painterSortStable: order asc, NDC z far->near, id asc.
@@ -397,6 +401,7 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     for (const auto& it : items) {
         if (it.kind == Kind::Card) {
             const RoomMesh& mesh = stage.room.meshes[it.index];
+            dc->OMSetDepthStencilState(mesh.depth == RoomDepth::write ? c.depthWrite : c.depthTest, 0);
             dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
             dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
             dc->IASetInputLayout(c.roomLayout);

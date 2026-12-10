@@ -197,12 +197,16 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     glBindVertexArray(c.roomVAO);
     stage.bindRoomArrays();
     glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    for (const auto& mesh : stage.room.meshes) {
-        if (mesh.transparent) { continue; }
-        if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
-        glBindTexture(GL_TEXTURE_2D, stage.roomTexture(mesh.texture));
-        glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT,
-                       (const void*)(intptr_t)(mesh.firstIndex * sizeof(uint32_t)));
+    // Decorations test the completed room depth without masking later residents.
+    for (RoomDepth pass : {RoomDepth::write, RoomDepth::read}) {
+        glDepthMask(pass == RoomDepth::write ? GL_TRUE : GL_FALSE);
+        for (const auto& mesh : stage.room.meshes) {
+            if (mesh.transparent || mesh.depth != pass) { continue; }
+            if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
+            glBindTexture(GL_TEXTURE_2D, stage.roomTexture(mesh.texture));
+            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT,
+                           (const void*)(intptr_t)(mesh.firstIndex * sizeof(uint32_t)));
+        }
     }
 
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -231,11 +235,12 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
         return a.id < b.id;
     });
 
-    // Transparent items: depth test, NO depth write.
+    // Cards honor their depth policy; residents never write depth.
     glDepthMask(GL_FALSE);
     for (const auto& it : items) {
         if (it.kind == Kind::Card) {
             const RoomMesh& mesh = stage.room.meshes[it.index];
+            glDepthMask(mesh.depth == RoomDepth::write ? GL_TRUE : GL_FALSE);
             if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
             c.roomTransparent.use();
             setMatrices(c.roomTransparent, viewProjection, Mat4::identity());
@@ -249,6 +254,7 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
             glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT,
                            (const void*)(intptr_t)(mesh.firstIndex * sizeof(uint32_t)));
         } else {
+            glDepthMask(GL_FALSE);
             Resident& r = stage.residents[it.index];
             const SBVertex* verts = nullptr; const uint32_t* idx = nullptr; const SBCommand* cmds = nullptr;
             int vc = 0, ic = 0, cc = 0;

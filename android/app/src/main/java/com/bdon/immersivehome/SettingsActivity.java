@@ -60,6 +60,7 @@ public final class SettingsActivity extends Activity {
         spotsDir = Assets.ensureExtracted(this);
         index = SpotIndex.load(spotsDir);
         prefs = new Prefs(this);
+        prefs.restoreSpot(index);
 
         // Live-apply: whenever any setting changes in this screen, broadcast an
         // explicit in-app signal so the running wallpaper engines reload prefs and
@@ -382,6 +383,8 @@ public final class SettingsActivity extends Activity {
         content.addView(onOffPill(getString(R.string.show_characters), prefs.showCharacters(), prefs::setShowCharacters));
         content.addView(spacer(dp(12)));
         content.addView(onOffPill(getString(R.string.parallax), prefs.parallax(), prefs::setParallax));
+        content.addView(spacer(dp(12)));
+        content.addView(onOffPill(getString(R.string.gyroscope), prefs.gyroscope(), prefs::setGyroscope));
         content.addView(spacer(dp(18)));
 
         // Shuffle section.
@@ -626,6 +629,7 @@ public final class SettingsActivity extends Activity {
     private void resetDefaults() {
         prefs.setShowCharacters(true);
         prefs.setParallax(true);
+        prefs.setGyroscope(false);
         prefs.setShuffle(false);
         prefs.setShuffleIntervalMinutes(10);
         openPill = null;

@@ -208,8 +208,14 @@ final class SpotRenderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
         // QA: NP_REVERSE=1 draws the opaque room back to front; any pixel that
         // changes is two surfaces sharing one depth (z-fighting).
-        let opaque = stage.room.meshes.filter { $0.alpha != .blend }
+        let meshes = stage.room.meshes
+        let opaque = meshes.filter { $0.alpha != .blend && $0.depth == .write }
         for mesh in QA.reverse ? opaque.reversed() : opaque {
+            drawRoom(mesh, indices: stage.roomIndices, encoder: encoder)
+        }
+
+        // Cutout decorations keep their silhouette without masking later residents.
+        for mesh in meshes where mesh.alpha != .blend && mesh.depth == .read {
             drawRoom(mesh, indices: stage.roomIndices, encoder: encoder)
         }
 
@@ -227,7 +233,7 @@ final class SpotRenderer {
             return c.z / c.w
         }
         var items: [(order: Int, z: Float, id: Int, item: Item)] = []
-        for (i, mesh) in stage.room.meshes.enumerated() where mesh.alpha == .blend {
+        for (i, mesh) in meshes.enumerated() where mesh.alpha == .blend {
             items.append((0, depth(mesh.center), i, .card(mesh)))
         }
         if charactersVisible {
@@ -293,6 +299,7 @@ final class SpotRenderer {
     }
 
     private func drawRoom(_ mesh: RoomMesh, indices: MTLBuffer, encoder: MTLRenderCommandEncoder) {
+        encoder.setDepthStencilState(mesh.depth == .write ? depthWrite : depthTest)
         switch mesh.alpha {
         case .opaque:
             encoder.setRenderPipelineState(roomOpaque)

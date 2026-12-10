@@ -24,8 +24,11 @@ final class NativeWallpaper {
     /** Engine visibility (pauses rendering when false). */
     static native void nativeSetVisible(long handle, boolean visible);
 
-    /** Home-screen horizontal offset 0..1 from onOffsetsChanged (parallax target). */
-    static native void nativeSetOffset(long handle, float xOffset);
+    /** Home-page camera position from -1 to 1. */
+    static native void nativeSetPage(long handle, float position);
+
+    /** Tilt in degrees relative to the current neutral pose. */
+    static native void nativeSetTilt(long handle, float yaw, float pitch);
 
     /** Push a settings snapshot (spot dir "<room>/<id>", toggles, hidden members). */
     static native void nativeSetSettings(long handle, String spotDir, boolean showCharacters,

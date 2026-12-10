@@ -17,6 +17,7 @@
 #include "onp_math.h"
 #include "onp_spot.h"
 #include "onp_room.h"
+#include "camera_motion.h"
 
 extern "C" {
 #include "spine_bridge.h"
@@ -57,6 +58,7 @@ public:
 
     Room room;
     SpotData data;
+    Vec2 tiltAngles(Vec2 tilt) const { return gyro.angles(tilt); }
     std::vector<Resident> residents;
 
     // GL geometry.
@@ -88,6 +90,7 @@ public:
     void resetToStart();
 
 private:
+    GyroMotion gyro;
     void applyVisibility();
     std::vector<GLuint> roomTextures;
     GLuint spineVBO = 0;

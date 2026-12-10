@@ -32,11 +32,14 @@ struct RoomVertex {
     float cutoff;
 };
 
+enum class RoomDepth { read = 0, write = 1 };  // Unity shader ZWrite
+
 struct RoomMesh {
     int firstIndex = 0;
     int indexCount = 0;
     bool transparent = false;
     bool doubleSided = false;
+    RoomDepth depth = RoomDepth::write;
     int texture = 0;       // index into the room texture list
     Vec3 center;           // world-space bounds centre (transparent sort)
 };
@@ -72,6 +75,7 @@ struct RoomMaterial {
     RoomAlpha mode = RoomAlpha::opaque;
     float cutoff = 0.5f;
     RoomCull cull = RoomCull::back;
+    RoomDepth depth = RoomDepth::write;
 };
 
 inline RoomMaterial roomMaterial(const nlohmann::json& mat) {
@@ -94,6 +98,10 @@ inline RoomMaterial roomMaterial(const nlohmann::json& mat) {
         out.mode = RoomAlpha::mask;
     }
     out.cutoff = mat.value("alphaCutoff", out.cutoff);
+    out.depth = out.mode == RoomAlpha::blend ? RoomDepth::read : RoomDepth::write;
+    if (hasState) {
+        out.depth = static_cast<RoomDepth>(state->value("zWrite", static_cast<int>(out.depth)));
+    }
     if (mat.contains("doubleSided")) {
         out.cull = mat.at("doubleSided").get<bool>() ? RoomCull::off : RoomCull::back;
     } else if (hasState) {
@@ -338,6 +346,7 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
                 rm.indexCount = (int)local.size();
                 rm.transparent = material.mode == RoomAlpha::blend;
                 rm.doubleSided = material.cull == RoomCull::off;
+                rm.depth = material.depth;
                 rm.texture = texture;
                 rm.center = {c.x, c.y, c.z};
                 room.meshes.push_back(rm);

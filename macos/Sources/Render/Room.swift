@@ -19,6 +19,7 @@ struct RoomMesh {
     let firstIndex: Int
     let indexCount: Int
     let alpha: RoomAlpha
+    let depth: RoomDepth
     let cutoff: Float
     let cull: MTLCullMode
     let winding: MTLWinding
@@ -37,6 +38,10 @@ enum RoomAlpha: String, Decodable {
     case opaque = "OPAQUE", mask = "MASK", blend = "BLEND"
 
     static let defaultCutoff: Float = 0.5
+}
+
+enum RoomDepth: Int, Decodable {
+    case read = 0, write = 1
 }
 
 enum GLBError: Error { case format(String) }
@@ -76,6 +81,7 @@ private struct GLTF: Decodable {
             struct State: Decodable {
                 enum Cull: Int, Decodable { case off, front, back }
                 let cull: Cull?
+                let zWrite: RoomDepth?
             }
             let unityRenderState: State?
             let unityShader: String?
@@ -100,6 +106,10 @@ private struct GLTF: Decodable {
         }
 
         var alpha: RoomAlpha { alphaMode ?? namedAlpha ?? .opaque }
+
+        var depth: RoomDepth {
+            extras?.unityRenderState?.zWrite ?? (alpha == .blend ? .read : .write)
+        }
 
         var cull: MTLCullMode {
             if let doubleSided { return doubleSided ? .none : .back }
@@ -307,6 +317,7 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
                 // glTF flips the front face for a transform with negative determinant.
                 let winding: MTLWinding = world.determinant < 0 ? .clockwise : .counterClockwise
                 room.meshes.append(RoomMesh(firstIndex: first, indexCount: local.count, alpha: alpha,
+                                            depth: material?.depth ?? .write,
                                             cutoff: material?.alphaCutoff ?? RoomAlpha.defaultCutoff, cull: material?.cull ?? .back,
                                             winding: winding, texture: texture, sampler: sampler, center: SIMD3(c.x, c.y, c.z)))
             }

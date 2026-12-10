@@ -14,9 +14,9 @@ done
 mkdir "$out/android"
 touch "$out/android/log.h"
 cat > "$out/android/native_window.h" <<'WINDOW'
-struct ANativeWindow {};
-inline int ANativeWindow_getWidth(ANativeWindow*) { return 128; }
-inline int ANativeWindow_getHeight(ANativeWindow*) { return 128; }
+struct ANativeWindow { int width = 128, height = 128; };
+inline int ANativeWindow_getWidth(ANativeWindow* w) { return w->width; }
+inline int ANativeWindow_getHeight(ANativeWindow* w) { return w->height; }
 inline void ANativeWindow_release(ANativeWindow*) {}
 WINDOW
 "${CXX:-c++}" -std=c++17 -pthread -DANDROID -I"$out" -I"$repo/shared/scene" \

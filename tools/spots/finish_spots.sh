@@ -11,7 +11,8 @@ cd "$ROOT"
 
 SPOT_IDS=data/source/spot_ids.txt
 index=data/spots/index.json
-if [[ ! -f "$index" || "$SPOT_IDS" -nt "$index" || tools/spots/build_spot.py -nt "$index" || tools/spots/studio_table.py -nt "$index" ]]; then
+if [[ ! -f "$index" || "$SPOT_IDS" -nt "$index" || tools/spots/build_spot.py -nt "$index" ||
+      tools/spots/studio_table.py -nt "$index" || tools/spots/office_table.py -nt "$index" ]]; then
     python3 tools/spots/build_spot.py data/spots "$SPOT_IDS" data/source
 fi
 # Renderer: native Metal (macos/Sources/Render + shared/spine-bridge over vendor/spine-runtimes spine-c 4.2).

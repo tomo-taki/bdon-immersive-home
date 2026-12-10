@@ -11,6 +11,7 @@ struct Frame {
     double time;
     unsigned rewinds;
     bool cast;
+    float screenX;
 };
 
 std::mutex gate;
@@ -63,6 +64,29 @@ struct Fixture {
         engine.start();
     }
 };
+
+// A stationary landmark must follow both page directions even with little yaw.
+void portraitPages() {
+    Fixture run;
+    run.window = {1080, 2400};
+    run.settings.spotDir = "narrow-turn";
+    run.present();
+    auto center = readFrame(0).screenX;
+    constexpr float minTravel = 0.06f;
+    constexpr int transitionFrames = 12;
+    run.engine.setPage(0.5f);
+    auto right = readFrame(transitionFrames).screenX;
+    expect(center - right >= minTravel, "right page barely moves the portrait wallpaper");
+
+    run.engine.setPage(-0.5f);
+    auto left = readFrame(2 * transitionFrames).screenX;
+    expect(left - center >= minTravel, "left page barely moves the portrait wallpaper");
+
+    run.settings.parallax = false;
+    run.engine.setSettings(run.settings);
+    expect(std::abs(readFrame(2 * transitionFrames + 1).screenX - center) < 0.001f,
+           "disabled page motion changed framing");
+}
 
 void replayOnReturn() {
     Fixture run;
@@ -179,6 +203,11 @@ void hiddenSwap() {
 // The stage records playback values at the same point as the real GLES draw.
 namespace onp {
 Stage::Stage(const std::string&, const std::string& name) : dir(name), data{} {
+    data.situation.originalOffset = {0, 0, 5};
+    if (name == "narrow-turn") {
+        data.situation.maxLeftShift = 0;
+        data.situation.maxRightShift = 0.5f;
+    }
     if (name == "stale") {
         std::lock_guard<std::mutex> lock(gate);
         staleBuilt = true;
@@ -200,9 +229,12 @@ bool GLContext::init(std::string&) { return true; }
 void GLContext::shutdown() {}
 bool GLTarget::resize(GLContext&, int w, int h) { width = w; height = h; return true; }
 void GLTarget::release() {}
-void drawStage(GLContext&, GLTarget&, Stage& stage, const Mat4&, const Mat4&, const Mat4&, bool, GLuint) {
+void drawStage(GLContext&, GLTarget&, Stage& stage, const Mat4& view, const Mat4& projection,
+               const Mat4&, bool, GLuint) {
+    Vec4 point = mul(projection * view, {0, 0, -5, 1});
+    float screenX = (1 + point.x / point.w) / 2;
     std::unique_lock<std::mutex> lock(gate);
-    frames.push_back({stage.dir, stage.clock, rewinds, stage.charactersVisible});
+    frames.push_back({stage.dir, stage.clock, rewinds, stage.charactersVisible, screenX});
     changed.notify_all();
     changed.wait(lock, [] { return freeRunning || permits >= frames.size(); });
 }
@@ -226,7 +258,7 @@ void glFinish() {}
 
 int main() {
     unsigned failures = 0;
-    for (auto test : {replayOnReturn, settingsBeforeSurface, initialCharacters, hiddenSwap, stalePreload, pendingStage, overlappingSwaps}) {
+    for (auto test : {portraitPages, replayOnReturn, settingsBeforeSurface, initialCharacters, hiddenSwap, stalePreload, pendingStage, overlappingSwaps}) {
         try { test(); }
         catch (const std::exception& error) { std::cerr << error.what() << '\n'; ++failures; }
     }

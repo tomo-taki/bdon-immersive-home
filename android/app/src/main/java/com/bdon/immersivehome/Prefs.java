@@ -16,6 +16,7 @@ final class Prefs {
     private static final String K_SPOT_DIR = "spotDir";
     private static final String K_SHOW_CHARACTERS = "showCharacters";
     private static final String K_PARALLAX = "parallax";
+    private static final String K_GYROSCOPE = "gyroscope";
     private static final String K_SHUFFLE = "shuffle";
     private static final String K_SHUFFLE_INTERVAL_MIN = "shuffleIntervalMinutes";
     private static final String K_SHUFFLE_MODE = "shuffleMode";
@@ -31,6 +32,18 @@ final class Prefs {
         sp = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
+    // Scene IDs survive room splits. Resolve old selections before the first frame.
+    void restoreSpot(SpotIndex index) {
+        String saved = spotDir();
+        String id = saved.substring(saved.lastIndexOf('/') + 1);
+        for (SpotIndex.Entry entry : index.all()) {
+            if (entry.id.equals(id) && !entry.dir.equals(saved)) {
+                setSpotDirNow(entry.dir);
+                return;
+            }
+        }
+    }
+
     String spotDir() { return sp.getString(K_SPOT_DIR, DEFAULT_SPOT_DIR); }
     void setSpotDir(String v) { sp.edit().putString(K_SPOT_DIR, v).apply(); }
     /** Synchronous spot write: the value is on disk before this returns, so a
@@ -43,6 +56,9 @@ final class Prefs {
 
     boolean parallax() { return sp.getBoolean(K_PARALLAX, true); }
     void setParallax(boolean v) { sp.edit().putBoolean(K_PARALLAX, v).apply(); }
+
+    boolean gyroscope() { return sp.getBoolean(K_GYROSCOPE, false); }
+    void setGyroscope(boolean v) { sp.edit().putBoolean(K_GYROSCOPE, v).apply(); }
 
     boolean shuffle() { return sp.getBoolean(K_SHUFFLE, false); }
     void setShuffle(boolean v) { sp.edit().putBoolean(K_SHUFFLE, v).apply(); }
