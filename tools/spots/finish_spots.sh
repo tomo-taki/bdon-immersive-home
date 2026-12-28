@@ -25,6 +25,8 @@ elif [ -n "$missing" ]; then
     # shellcheck disable=SC2086
     "$BIN" --coverage $missing
 fi
+python3 tools/spots/cover_overrides.py data/spots
+
 spot_ids="$(python3 -c "import json; print(' '.join(s['id'] for s in json.load(open('data/spots/index.json'))))")"
 no_thumbs="$(for id in $spot_ids; do [ -f "data/thumbs/${id}_bg.jpg" ] || echo "$id"; done)"
 if [ "${REBUILD_THUMBS:-0}" = 1 ]; then

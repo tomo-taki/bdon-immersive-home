@@ -5,7 +5,8 @@ Input: folders written by export_spot.py (one per situation of the local
 catalog) holding host.json and spot/{room.glb, room.json, spot.json, spine/*}.
 Output (<out_dir>):
   index.json                      [{id, name, band, room, dir, characters}]
-  <room>/room.glb                 shared by every situation of that room
+  <room>/room.glb                 shared by situations with identical room GLBs
+  <room>_rev_<hash>/room.glb      changed background, matching its own node order
   <room>/<spotId>/spot.json       trimmed scene description (see below)
   <room>/<spotId>/<spine files>
 
@@ -21,6 +22,7 @@ spot_ids.txt lines: "<spotId> <situation>", folders of <source_root>.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -30,7 +32,7 @@ from pathlib import Path
 from studio_table import STUDIO, studio_room
 from office_table import OFFICE, NYAMU_ROOM, NYAMU_SPOT, NYAMU_LEG, LEG_ORDER, office_room
 
-# Room prefix home_00N_* -> band.
+# Situation prefix home_00N_* (or home_volume_00N_*) -> band.
 BANDS = {1: "MyGO!!!!!", 2: "Ave Mujica", 3: "夢限大みゅーたいぷ", 4: "millsage", 5: "一家Dumb Rock!"}
 
 # Cached exports omit two animation links. Preserve each active child
@@ -70,12 +72,28 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
     if room == OFFICE and spot_id == NYAMU_SPOT:
         room = NYAMU_ROOM
 
+    # The same background key can refer to changed geometry across game releases.
+    # roomNodes are positional, so sharing a different GLB silently hides meshes.
+    # Keep the original room and its existing Spots intact; share revisions only
+    # when the exported GLB is byte-identical.
+    if source_room not in (STUDIO, OFFICE):
+        room_file = out / room / "room.glb"
+        if room_file.exists():
+            incoming = (spot_dir / "room.glb").read_bytes()
+            if incoming != room_file.read_bytes():
+                room = f"{room}_rev_{hashlib.sha256(incoming).hexdigest()[:16]}"
+                revision_file = out / room / "room.glb"
+                if revision_file.exists() and revision_file.read_bytes() != incoming:
+                    raise ValueError(f"room revision content mismatch: {room}")
     target = out / room / spot_id
     previous = out / source_room / spot_id
     if room != source_room and previous.is_dir() and not target.exists():
-        # Keep the existing camera cover when splitting this scene's room.
+        # Preserve camera coverage for the existing office split only.
+        # A changed GLB requires measuring coverage against the new geometry.
         target.parent.mkdir(parents=True, exist_ok=True)
         previous.rename(target)
+        if source_room not in (STUDIO, OFFICE):
+            (target / "cover.json").unlink(missing_ok=True)
     target.mkdir(parents=True, exist_ok=True)
     skeletons = {s["name"]: s for s in spot["skeletons"]}
     order = {c["path"]: c["sortingOrder"] for c in home["spineCharacters"]}
@@ -149,7 +167,12 @@ def build(spot_id: str, src: Path, out: Path) -> dict | None:
         shutil.copy(spot_dir / "room.glb", room_file)
 
     names = spot.get("name") or {}
-    band = BANDS.get(int(room.split("_")[1]), "")
+    # A scene may use a shared room (home_000_...); the situation, not the
+    # background asset, identifies its owning band. The master Spot ID is
+    # a fallback for older cached exports without a canonical situation key.
+    owner = re.match(r"^home_(?:volume_)?(\d{3})_", scene["name"])
+    band_id = int(owner.group(1)) if owner else int(spot_id) // 10000
+    band = BANDS.get(band_id, "")
     note = f" (skipped: {', '.join(skipped)})" if skipped else ""
     print(f"{spot_id} {room}: {len(characters)} characters{note}")
     return {
