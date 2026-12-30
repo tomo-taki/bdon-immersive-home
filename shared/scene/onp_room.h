@@ -8,6 +8,7 @@
 // can count meshes with the identical traversal logic and no GPU.
 
 #pragma once
+#include <regex>
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,17 @@ struct RoomMesh {
     RoomDepth depth = RoomDepth::write;
     int texture = 0;       // index into the room texture list
     Vec3 center;           // world-space bounds centre (transparent sort)
+    bool isMob = false;
 };
+
+inline bool meshVisible(const RoomMesh& mesh, bool characters, bool removeMobs) {
+    return !mesh.isMob || (characters && !removeMobs);
+}
+
+inline bool isMobNode(const std::string& name) {
+    static const std::regex token("^(?:[0-9]+_)?mob(?:_[a-z0-9]+)+$", std::regex::icase);
+    return std::regex_match(name, token);
+}
 
 // glTF sampler values match the OpenGL ES texture parameters.
 enum class RoomFilter { nearest = 9728, linear = 9729, nearestMipNearest = 9984,
@@ -272,10 +283,11 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
     };
 
     // Recursive visit. A hidden node hides its whole subtree.
-    std::function<void(int, const Mat4&)> visit = [&](int index, const Mat4& parent) {
+    std::function<void(int, const Mat4&, bool)> visit = [&](int index, const Mat4& parent, bool parentMob) {
         if (index < (int)visible.size() && !visible[index]) return;
         const json& node = nodes[index];
         Mat4 world = parent * localMatrix(node);
+        bool mob = parentMob || isMobNode(node.value("name", std::string()));
 
         if (node.contains("mesh")) {
             int meshIndex = node.at("mesh").get<int>();
@@ -349,19 +361,20 @@ inline Room loadRoomFromBytes(const std::vector<uint8_t>& data, const Mat4& root
                 rm.depth = material.depth;
                 rm.texture = texture;
                 rm.center = {c.x, c.y, c.z};
+                rm.isMob = mob;
                 room.meshes.push_back(rm);
             }
         }
         if (node.contains("children"))
             for (const auto& ch : node.at("children"))
-                visit(ch.get<int>(), world);
+                visit(ch.get<int>(), world, mob);
     };
 
     const json& scenes = gltf.at("scenes");
     int sceneIndex = gltf.value("scene", 0);
     if (scenes[sceneIndex].contains("nodes"))
         for (const auto& n : scenes[sceneIndex].at("nodes"))
-            visit(n.get<int>(), root);
+            visit(n.get<int>(), root, false);
 
     return room;
 }

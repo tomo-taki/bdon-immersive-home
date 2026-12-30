@@ -89,7 +89,7 @@ float g_uiScale = 1;    // logical px -> device px (DPI * fit)
 // Navigation state (mirrors SettingsNav).
 enum class Tab { Scene, Display, About };
 enum class Section { Display, Shuffle };
-enum class Option { None, Characters, Parallax, Shuffle, Interval };
+enum class Option { None, Characters, RemoveMobs, Parallax, Shuffle, Interval };
 
 Tab g_tab = Tab::Scene;
 Section g_section = Section::Display;
@@ -202,12 +202,12 @@ std::vector<const SpotIndexEntry*> spotsForBand(const std::string& band) {
 std::map<std::string, Image*> g_thumbCache;
 std::map<std::string, Image*> g_bandIconCache;
 
-Image* thumbnail(const std::string& id, bool chars) {
-    std::string key = id + (chars ? "-1" : "-0");
+Image* thumbnail(const std::string& id, bool chars, bool removeMobs = false) {
+    std::string key = id + (chars ? "-1" : "-0") + (removeMobs ? "-nomob" : "");
     auto it = g_thumbCache.find(key);
     if (it != g_thumbCache.end()) return it->second;
     std::string base = dataRoot() + "\\thumbs\\";
-    std::string file = base + id + (chars ? ".jpg" : "_bg.jpg");
+    std::string file = base + id + (!chars ? "_bg.jpg" : removeMobs ? "_nomob.jpg" : ".jpg");
     Image* img = Image::FromFile(widen(file).c_str());
     if (!img || img->GetLastStatus() != Ok) {
         delete img;
@@ -362,7 +362,7 @@ void drawGameRadio(Graphics& g, float x, float y, float d, bool selected) {
 // 0.45 with a navy gradient on top. ----
 void paintBackdrop(Graphics& g, RECT client) {
     fillVGradient(g, 0, 0, (float)client.right, (float)client.bottom, T::navyTop, T::navyBottom);
-    Image* thumb = thumbnail(g_settings.spotId, g_settings.showCharacters);
+    Image* thumb = thumbnail(g_settings.spotId, g_settings.showCharacters, g_settings.removeMobs);
     if (thumb && thumb->GetLastStatus() == Ok) {
         // APPROX: GDI+ has no cheap gaussian blur; draw the thumbnail scaled to
         // fill at low opacity, then re-lay the navy gradient at ~0.6 over it so
@@ -586,7 +586,7 @@ void paintSceneGrid(Graphics& g, RECT client) {
         Region tileRegion(&clip);
         Region prev; g.GetClip(&prev);
         g.SetClip(&tileRegion, CombineModeIntersect);
-        Image* img = thumbnail(e->id, g_settings.showCharacters);
+        Image* img = thumbnail(e->id, g_settings.showCharacters, g_settings.removeMobs);
         if (img && img->GetLastStatus() == Ok) {
             if (unpooled) {
                 ImageAttributes attr; ColorMatrix cm = {};
@@ -782,6 +782,7 @@ const char* intervalShort(ShuffleInterval iv) {
 void resetSection() {
     if (g_section == Section::Display) {
         g_settings.showCharacters = true;
+        g_settings.removeMobs = false;
         g_settings.cursorParallax = true;
     } else {
         g_settings.shuffle = false;
@@ -823,6 +824,7 @@ void paintDetailPane(Graphics& g, RECT client) {
 
     if (g_section == Section::Display) {
         onOffPill(Option::Characters, kChars, &g_settings.showCharacters, nullptr);
+        onOffPill(Option::RemoveMobs, u8"모브 제거", &g_settings.removeMobs, nullptr);
         onOffPill(Option::Parallax, kParallax, &g_settings.cursorParallax, nullptr);
         // NOTE: '잠금 화면에도 표시' is omitted -- the Windows app has no
         // desktop-picture / lock-screen mirror setting (SPEC: omit unless an

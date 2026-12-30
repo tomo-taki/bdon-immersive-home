@@ -153,6 +153,7 @@ final class SpotStage {
     /// Seconds since the last clip stopped (0 while one plays).
     var quietFor: Double { clock - lastActive }
     var charactersVisible = true { didSet { applyVisibility() } }
+    var removeMobs = false { didSet { settleUntil = clock + Self.settle; lastActive = clock } }
     /// Easter egg: members to leave out (e.g. ["anon", "soyo"]). A resident that
     /// is only hidden members disappears; one shared with a shown member
     /// (TakiRana) keeps its skeleton and blanks the hidden member's slots.

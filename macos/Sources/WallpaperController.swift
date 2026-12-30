@@ -104,6 +104,12 @@ final class WallpaperController {
             .sink { [weak self] visible in self?.views.forEach { $0.setCharacters(visible) } }
             .store(in: &subscriptions)
 
+        settings.$removeMobs
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] remove in self?.views.forEach { $0.setRemoveMobs(remove) } }
+            .store(in: &subscriptions)
+
         settings.$lockScreen
             .dropFirst()
             .removeDuplicates()
@@ -259,7 +265,7 @@ final class WallpaperController {
 
         guard let view = SpotMetalView(frame: CGRect(origin: .zero, size: screen.frame.size),
                                        spot: spot, characters: settings.showCharacters,
-                                       hidden: settings.easterEgg.hiddenMembers(in: spot)) else { return nil }
+                                       hidden: settings.easterEgg.hiddenMembers(in: spot), removeMobs: settings.removeMobs) else { return nil }
         view.autoresizingMask = [.width, .height]
         view.onStageLoaded = { [weak self] view in self?.stageLoaded(view) }
         view.onReplay = { [weak self] view in self?.leaderReplayed(view) }
@@ -290,6 +296,7 @@ final class WallpaperController {
     private func syncPage(_ view: SpotMetalView) {
         guard let spot = settings.spot else { return }
         view.setCharacters(settings.showCharacters)
+        view.setRemoveMobs(settings.removeMobs)
         view.setHidden(settings.easterEgg.hiddenMembers(in: spot))
         view.setSpot(spot)
         view.setPaused(systemPaused)

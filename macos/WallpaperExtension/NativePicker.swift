@@ -14,8 +14,9 @@ enum NativePicker {
         let scene = selected ?? NativeScene(spot: fallback.id, characters: true, hidden: [],
                                            parallax: SpotCatalog.cursorSupport(for: fallback) == .available)
         guard let configuration = try? JSONEncoder().encode(scene) else { return nil }
-        let suffix = scene.characters ? ".jpg" : "_bg.jpg"
-        let thumbnail = Thumbnail.image(url: root.appendingPathComponent("thumbs/\(scene.spot)\(suffix)"))
+        let suffix = !scene.characters ? "_bg.jpg" : scene.removeMobs == true ? "_nomob.jpg" : ".jpg"
+        let preferred = root.appendingPathComponent("thumbs/\(scene.spot)\(suffix)")
+        let thumbnail = Thumbnail.image(url: FileManager.default.fileExists(atPath: preferred.path) ? preferred : root.appendingPathComponent("thumbs/\(scene.spot).jpg"))
         let id = ChoiceID(id: choiceID, descriptor: Descriptor(provider: provider, identifier: choiceID,
                                                               files: [], configuration: configuration))
         let choice = Choice(id: id, provider: provider, identifier: choiceID, name: "BDON Immersive Home",

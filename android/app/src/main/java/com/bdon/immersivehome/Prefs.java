@@ -15,6 +15,7 @@ final class Prefs {
     private static final String FILE = "bdon_wallpaper";
     private static final String K_SPOT_DIR = "spotDir";
     private static final String K_SHOW_CHARACTERS = "showCharacters";
+    private static final String K_REMOVE_MOBS = "removeMobs";
     private static final String K_PARALLAX = "parallax";
     private static final String K_GYROSCOPE = "gyroscope";
     private static final String K_SHUFFLE = "shuffle";
@@ -53,6 +54,8 @@ final class Prefs {
 
     boolean showCharacters() { return sp.getBoolean(K_SHOW_CHARACTERS, true); }
     void setShowCharacters(boolean v) { sp.edit().putBoolean(K_SHOW_CHARACTERS, v).apply(); }
+    boolean removeMobs() { return sp.getBoolean(K_REMOVE_MOBS, false); }
+    void setRemoveMobs(boolean v) { sp.edit().putBoolean(K_REMOVE_MOBS, v).apply(); }
 
     boolean parallax() { return sp.getBoolean(K_PARALLAX, true); }
     void setParallax(boolean v) { sp.edit().putBoolean(K_PARALLAX, v).apply(); }

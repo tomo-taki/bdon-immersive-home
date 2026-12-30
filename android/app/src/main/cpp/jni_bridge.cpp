@@ -87,12 +87,13 @@ Java_com_bdon_immersivehome_NativeWallpaper_nativeSetTilt(JNIEnv*, jclass, jlong
 
 JNIEXPORT void JNICALL
 Java_com_bdon_immersivehome_NativeWallpaper_nativeSetSettings(JNIEnv* env, jclass, jlong handle,
-        jstring spotDir, jboolean showCharacters, jboolean parallax, jobjectArray hiddenMembers) {
+        jstring spotDir, jboolean showCharacters, jboolean removeMobs, jboolean parallax, jobjectArray hiddenMembers) {
     auto* e = reinterpret_cast<Engine*>(handle);
     if (!e) return;
     EngineSettings s;
     s.spotDir = jstr(env, spotDir);
     s.showCharacters = showCharacters == JNI_TRUE;
+    s.removeMobs = removeMobs == JNI_TRUE;
     s.parallax = parallax == JNI_TRUE;
     s.hiddenMembers = jstrSet(env, hiddenMembers);
     e->setSettings(s);
@@ -119,7 +120,7 @@ Java_com_bdon_immersivehome_NativeWallpaper_nativePrepareForScreenOff(JNIEnv*, j
 // PBuffer EGL context, so it never touches a live engine.
 JNIEXPORT jboolean JNICALL
 Java_com_bdon_immersivehome_NativeWallpaper_nativeSnapshot(JNIEnv* env, jclass,
-        jstring spotsDir, jstring spotDir, jint w, jint h, jboolean showCharacters, jstring outPath) {
+        jstring spotsDir, jstring spotDir, jint w, jint h, jboolean showCharacters, jboolean removeMobs, jstring outPath) {
     std::string spots = jstr(env, spotsDir), dir = jstr(env, spotDir), out = jstr(env, outPath);
 
     EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -144,6 +145,7 @@ Java_com_bdon_immersivehome_NativeWallpaper_nativeSnapshot(JNIEnv* env, jclass,
             try {
                 onp::Stage stage(spots, dir);
                 stage.setCharactersVisible(showCharacters == JNI_TRUE);
+                stage.removeMobs = removeMobs == JNI_TRUE;
                 // Match Mac Snapshot.render: advance BDON_WARMUP seconds (default
                 // 4.5) at 30 fps with cameraMoving=true, so entrances finish and the
                 // captured pose matches the Mac reference frame exactly (QA parity).

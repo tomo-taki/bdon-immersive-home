@@ -46,6 +46,7 @@ namespace onp {
 struct EngineSettings {
     std::string spotDir = "home_003_yumemita_01_vrfloor_03/30001";  // spot 30001 default
     bool showCharacters = true;
+    bool removeMobs = false;
     bool parallax = true;
     std::set<std::string> hiddenMembers;
 };
@@ -348,6 +349,7 @@ private:
         }
         if (stage_) {
             stage_->setCharactersVisible(s.showCharacters);
+            stage_->removeMobs = s.removeMobs;
             stage_->setHiddenMembers(s.hiddenMembers);
         }
         parallaxEnabled_ = s.parallax;
@@ -397,6 +399,7 @@ private:
         }
         if (!stage_) return;
         stage_->setCharactersVisible(s.showCharacters);
+        stage_->removeMobs = s.removeMobs;
         stage_->setHiddenMembers(s.hiddenMembers);
         stage_->resetToStart();
         parallaxX_ = 0.0f;

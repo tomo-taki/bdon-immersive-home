@@ -399,7 +399,7 @@ public final class BdonWallpaperService extends WallpaperService {
 
         private void pushSettings() {
             NativeWallpaper.nativeSetSettings(handle, prefs.spotDir(), prefs.showCharacters(),
-                    prefs.parallax(), new String[0]);
+                    prefs.removeMobs(), prefs.parallax(), new String[0]);
             refreshMotion();
             // With screen-on shuffle, immediately begin pre-loading the next scene so
             // it is ready (built off the hot path) before the next SCREEN_OFF.

@@ -50,7 +50,7 @@ static constexpr unsigned kIdleFrameMs = 200;
 static constexpr int kIdleFrameCount = 30;
 // Tray menu command ids.
 enum {
-    kCmdSettings = 100, kCmdCharacters, kCmdShuffle, kCmdQuit, kCmdAutostart, kCmdUpdate,
+    kCmdSettings = 100, kCmdCharacters, kCmdShuffle, kCmdQuit, kCmdAutostart, kCmdUpdate, kCmdRemoveMobs,
 };
 static_assert(kCmdQuit == onp::kQuitCommand, "installer posts this id to quit a running copy");
 
@@ -159,6 +159,7 @@ static void swapInLoadedSpot() {
         g_stage = std::move(g_readyStage);
         g_needsFrame = true;
         g_stage->setCharactersVisible(g_settings.showCharacters);
+        g_stage->removeMobs = g_settings.removeMobs;
         g_stage->setHiddenMembers(hiddenMembersFor(g_stage->dir));
     }
     if (!g_loadInFlight) {
@@ -442,6 +443,7 @@ static void showTrayMenu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"\uBC30\uACBD \uC124\uC815\u2026"); // 배경 설정…
     AppendMenuW(menu, MF_STRING | (g_settings.showCharacters ? MF_CHECKED : 0), kCmdCharacters, L"\uCE90\uB9AD\uD130 \uD45C\uC2DC"); // 캐릭터 표시
+    AppendMenuW(menu, MF_STRING | (g_settings.removeMobs ? MF_CHECKED : 0), kCmdRemoveMobs, L"\uBAA8\uBE0C \uC81C\uAC70");
     AppendMenuW(menu, MF_STRING | (g_settings.shuffle ? MF_CHECKED : 0), kCmdShuffle, L"\uC7A5\uBA74 \uC154\uD50C"); // 장면 셔플
     AppendMenuW(menu, MF_STRING | (onp::autostartEnabled() ? MF_CHECKED : 0), kCmdAutostart,
                 L"Windows \uC2DC\uC791 \uC2DC \uC790\uB3D9 \uC2E4\uD589"); // Windows 시작 시 자동 실행
@@ -461,6 +463,7 @@ void onSettingsChanged() {
         std::lock_guard<std::mutex> lock(g_stageMutex);
         if (g_stage) {
             g_stage->setCharactersVisible(g_settings.showCharacters);
+            g_stage->removeMobs = g_settings.removeMobs;
             g_stage->setHiddenMembers(hiddenMembersFor(g_stage->dir));
         }
     }
@@ -493,7 +496,7 @@ static void renderFrame(bool cameraMoving) {
 
 // ---- snapshot mode (behaviour 8) ----
 
-static int runSnapshot(const std::string& outPath, int w, int h, const std::string& spotId, bool chars);
+static int runSnapshot(const std::string& outPath, int w, int h, const std::string& spotId, bool chars, bool removeMobs);
 
 // ---- window proc ----
 
@@ -513,6 +516,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
             switch (LOWORD(wparam)) {
                 case kCmdSettings: openSettingsWindow((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)); break;
                 case kCmdCharacters: g_settings.showCharacters = !g_settings.showCharacters; onSettingsChanged(); break;
+                case kCmdRemoveMobs: g_settings.removeMobs = !g_settings.removeMobs; onSettingsChanged(); break;
                 case kCmdShuffle: g_settings.shuffle = !g_settings.shuffle; g_settings.save(); break;
                 case kCmdQuit: PostQuitMessage(0); break;
                 case kCmdAutostart: onp::setAutostart(!onp::autostartEnabled()); break;
@@ -566,7 +570,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdLine, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     logInit();
 
-    // Snapshot mode: --snapshot out.png W H spotId 0|1
+    // Snapshot mode: --snapshot out.png W H spotId 0|1 [removeMobs 0|1]
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(cmdLine, &argc);
     if (argc >= 6 && wcscmp(argv[0], L"--snapshot") == 0) {
@@ -578,7 +582,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdLine, int) {
         if (!g_ctx.init(err)) { logLine("snapshot d3d init failed: " + err); return 2; }
         installSpineTextureBridge(&g_ctx);
         loadCatalog();
-        int rc = runSnapshot(out, w, h, spotId, chars);
+        int rc = runSnapshot(out, w, h, spotId, chars, argc >= 7 && _wtoi(argv[6]) != 0);
         g_ctx.shutdown();
         return rc;
     }
@@ -750,7 +754,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE, LPWSTR cmdLine, int) {
 
 bool savePngBGRA(const std::string& path, const uint8_t* bgra, int w, int h);
 
-static int runSnapshot(const std::string& outPath, int w, int h, const std::string& spotId, bool chars) {
+static int runSnapshot(const std::string& outPath, int w, int h, const std::string& spotId, bool chars, bool removeMobs) {
     std::string dir = dirForSpotId(spotId);
     if (dir.empty()) { logLine("snapshot: unknown spot " + spotId); return 3; }
     std::unique_ptr<Stage> stage;
@@ -761,6 +765,7 @@ static int runSnapshot(const std::string& outPath, int w, int h, const std::stri
         return 4;
     }
     stage->setCharactersVisible(chars);
+    stage->removeMobs = removeMobs;
     // Advance a little so a non-looping intro settles into a pose.
     for (int i = 0; i < 120; ++i) stage->advance(1.0 / 60.0, false);
 

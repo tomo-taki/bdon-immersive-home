@@ -136,6 +136,7 @@ final class SpotMetalView: MTKView, MTKViewDelegate {
     private var wanted: Spot
     private var generation = 0
     private var characters: Bool
+    private var removeMobs: Bool
     private var hiddenMembers: Set<String>
     private var pointer = SIMD2<Float>.zero
     private var smooth = SIMD2<Float>.zero
@@ -147,7 +148,7 @@ final class SpotMetalView: MTKView, MTKViewDelegate {
     /// Frames drawn since the last read (MemoryProbe).
     var framesDrawn = 0
 
-    init?(frame: CGRect, spot: Spot, characters: Bool, hidden: [String] = []) {
+    init?(frame: CGRect, spot: Spot, characters: Bool, hidden: [String] = [], removeMobs: Bool = false) {
         guard let device = MetalContext.device, let renderer = try? SpotRenderer(device: device) else {
             EventLog.write("Metal unavailable")
             return nil
@@ -155,6 +156,7 @@ final class SpotMetalView: MTKView, MTKViewDelegate {
         self.renderer = renderer
         wanted = spot
         self.characters = characters
+        self.removeMobs = removeMobs
         self.hiddenMembers = Set(hidden)
         super.init(frame: frame, device: device)
         colorPixelFormat = .bgra8Unorm
@@ -211,6 +213,14 @@ final class SpotMetalView: MTKView, MTKViewDelegate {
     func setCharacters(_ visible: Bool) {
         characters = visible
         stage?.charactersVisible = visible
+        settleReported = false
+        wake()
+    }
+
+    func setRemoveMobs(_ remove: Bool) {
+        guard removeMobs != remove else { return }
+        removeMobs = remove
+        stage?.removeMobs = remove
         settleReported = false
         wake()
     }
@@ -295,6 +305,7 @@ final class SpotMetalView: MTKView, MTKViewDelegate {
                 switch result {
                 case .success(let next):
                     next.charactersVisible = self.characters
+                    next.removeMobs = self.removeMobs
                     next.hiddenMembers = self.hiddenMembers
                     next.onReplay = { [weak self] in
                         guard let self else { return }

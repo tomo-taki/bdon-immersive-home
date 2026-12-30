@@ -11,6 +11,7 @@ struct NativeScene: Codable, Equatable, Hashable {
     let hidden: [String]
     var parallax = true
     var diagnostics = false
+    var removeMobs: Bool? = nil // nil from older persisted choices means OFF
 }
 
 /// A completed GPU frame, used to reject extensions that launch but cannot draw.

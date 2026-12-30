@@ -28,7 +28,8 @@ if let flag = args.firstIndex(of: "--snapshot"), flag + 1 < args.count {
         exit(1)
     }
     let ok = Snapshot.render(to: out, size: CGSize(width: width, height: height), spot: spot, characters: characters,
-                             hidden: (ProcessInfo.processInfo.environment["BDON_HIDE"] ?? "").split(separator: ",").map(String.init))
+                             hidden: (ProcessInfo.processInfo.environment["BDON_HIDE"] ?? "").split(separator: ",").map(String.init),
+                             removeMobs: ProcessInfo.processInfo.environment["BDON_REMOVE_MOBS"] == "1")
     exit(ok ? 0 : 1)
 }
 
@@ -75,6 +76,7 @@ if let flag = settingsShot ?? aboutShot, flag + 1 < args.count {
     if let section = env["SETTINGS_SECTION"].flatMap(SettingsNav.Section.init(rawValue:)) { nav.section = section }
     switch env["SETTINGS_OPEN"] {
     case "characters": nav.expanded = .characters
+    case "removeMobs": nav.expanded = .removeMobs
     case "parallax": nav.expanded = .parallax
     case "lockScreen": nav.expanded = .lockScreen
     case "native": nav.expanded = .native

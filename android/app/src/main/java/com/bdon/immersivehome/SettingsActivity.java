@@ -100,7 +100,7 @@ public final class SettingsActivity extends Activity {
             return;
         }
 
-        // QA snapshot hook: `am start ... --es qa_snapshot "<dir>,<w>,<h>,<chars>,<name>"`.
+        // QA snapshot hook: `am start ... --es qa_snapshot "<dir>,<w>,<h>,<chars>,<name>[,<removeMobs>]"`.
         String qa = BuildFlags.DEBUG && getIntent() != null ? getIntent().getStringExtra("qa_snapshot") : null;
         if (qa != null) {
             String[] p = qa.split(",");
@@ -109,7 +109,7 @@ public final class SettingsActivity extends Activity {
             String out = new java.io.File(dir, p[4] + ".png").getAbsolutePath();
             boolean ok = NativeWallpaper.nativeSnapshot(spotsDir, p[0],
                     Integer.parseInt(p[1]), Integer.parseInt(p[2]),
-                    Boolean.parseBoolean(p[3]), out);
+                    Boolean.parseBoolean(p[3]), p.length > 5 && Boolean.parseBoolean(p[5]), out);
             Log.i("BDONWallpaper", "qa_snapshot " + (ok ? "ok" : "FAIL") + " -> " + out);
             finish();
             return;
@@ -343,7 +343,9 @@ public final class SettingsActivity extends Activity {
             GameViews.SceneCard card = new GameViews.SceneCard(this, e.name);
             card.setChosen(e.dir.equals(cur));
             // Downsampled, off-thread thumbnail load from assets/thumbs/<id>.jpg.
-            Thumbs.loadScene(this, e.id, thumbImageProxy(card), cardW, imgH);
+            String thumbId = !prefs.showCharacters() ? e.id + "_bg" :
+                    prefs.removeMobs() && e.dir.startsWith("home_000_01_shrine_0201/") ? e.id + "_nomob" : e.id;
+            Thumbs.loadScene(this, thumbId, thumbImageProxy(card), cardW, imgH);
             card.setOnClickListener(v -> {
                 prefs.setSpotDirNow(e.dir);   // flush before the broadcast so no engine reads stale
                 Intent b = new Intent(BdonWallpaperService.ACTION_SETTINGS_CHANGED);
@@ -381,6 +383,7 @@ public final class SettingsActivity extends Activity {
         // Display section pills.
         content.addView(label(getString(R.string.section_display)));
         content.addView(onOffPill(getString(R.string.show_characters), prefs.showCharacters(), prefs::setShowCharacters));
+        content.addView(onOffPill(getString(R.string.remove_mobs), prefs.removeMobs(), prefs::setRemoveMobs));
         content.addView(spacer(dp(12)));
         content.addView(onOffPill(getString(R.string.parallax), prefs.parallax(), prefs::setParallax));
         content.addView(spacer(dp(12)));
@@ -628,6 +631,7 @@ public final class SettingsActivity extends Activity {
 
     private void resetDefaults() {
         prefs.setShowCharacters(true);
+        prefs.setRemoveMobs(false);
         prefs.setParallax(true);
         prefs.setGyroscope(false);
         prefs.setShuffle(false);

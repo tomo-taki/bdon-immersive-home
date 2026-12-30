@@ -363,7 +363,7 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     for (RoomDepth pass : {RoomDepth::write, RoomDepth::read}) {
         dc->OMSetDepthStencilState(pass == RoomDepth::write ? c.depthWrite : c.depthTest, 0);
         for (const auto& mesh : stage.room.meshes) {
-            if (mesh.transparent || mesh.depth != pass) { continue; }
+            if (mesh.transparent || mesh.depth != pass || !meshVisible(mesh, charactersVisible, stage.removeMobs)) { continue; }
             dc->RSSetState(mesh.doubleSided ? c.rasterNoCull : c.rasterCullBack);
             dc->PSSetSamplers(0, 1, &stage.roomSamplers[mesh.texture]);
             dc->PSSetShaderResources(0, 1, &stage.roomTextures[mesh.texture]);
@@ -383,7 +383,7 @@ void drawStage(D3DContext& c, SwapTarget& t, Stage& stage,
     };
     std::vector<Item> items;
     for (size_t i = 0; i < stage.room.meshes.size(); ++i)
-        if (stage.room.meshes[i].transparent)
+        if (stage.room.meshes[i].transparent && meshVisible(stage.room.meshes[i], charactersVisible, stage.removeMobs))
             items.push_back({0, depthOf(stage.room.meshes[i].center), (int)i, Kind::Card, (int)i});
     if (charactersVisible)
         for (size_t i = 0; i < stage.residents.size(); ++i)

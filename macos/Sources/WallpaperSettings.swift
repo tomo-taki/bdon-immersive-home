@@ -42,6 +42,7 @@ final class WallpaperSettings: ObservableObject {
 
     private static let spotKey = "spotId"
     private static let charactersKey = "showCharacters"
+    private static let removeMobsKey = "removeMobs"
     private static let parallaxKey = "cursorParallax"
     private static let shuffleKey = "shuffle"
     private static let poolKey = "shufflePool"
@@ -58,6 +59,10 @@ final class WallpaperSettings: ObservableObject {
     /// Applies to every background.
     @Published var showCharacters: Bool {
         didSet { UserDefaults.standard.set(showCharacters, forKey: Self.charactersKey) }
+    }
+
+    @Published var removeMobs: Bool {
+        didSet { UserDefaults.standard.set(removeMobs, forKey: Self.removeMobsKey) }
     }
 
     /// Camera turns toward the cursor.
@@ -106,6 +111,7 @@ final class WallpaperSettings: ObservableObject {
         let saved = defaults.string(forKey: Self.spotKey) ?? Self.defaultSpot
         spotId = SpotCatalog.spot(id: saved) != nil ? saved : Self.defaultSpot
         showCharacters = defaults.object(forKey: Self.charactersKey) as? Bool ?? true
+        removeMobs = defaults.bool(forKey: Self.removeMobsKey)
         cursorParallax = defaults.object(forKey: Self.parallaxKey) as? Bool ?? true
         shuffle = defaults.bool(forKey: Self.shuffleKey)
 

@@ -33,6 +33,7 @@ swiftc -parse-as-library "$ROOT/macos/Sources/NativeScene.swift" "$ROOT/macos/So
 (cd "$ROOT" && swift build -c release --disable-sandbox)
 BIN="$(cd "$ROOT" && swift build -c release --show-bin-path)"
 "$ROOT/data/venv/bin/python" "$ROOT/macos/tests/room_render_test.py" "$BIN/BDONImmersiveHome"
+"$ROOT/data/venv/bin/python" "$ROOT/macos/tests/mob_visibility_test.py" "$BIN/BDONImmersiveHome"
 "$ROOT/data/venv/bin/python" "$ROOT/macos/tests/depth_render_test.py" "$BIN/BDONImmersiveHome"
 "$ROOT/data/venv/bin/python" "$ROOT/tools/spots/tests/office_depth_test.py" "$BIN/BDONImmersiveHome"
 "$ROOT/data/venv/bin/python" "$ROOT/tools/spots/tests/hotaru_render_test.py" "$BIN/BDONImmersiveHome"

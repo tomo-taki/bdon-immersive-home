@@ -201,7 +201,7 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     for (RoomDepth pass : {RoomDepth::write, RoomDepth::read}) {
         glDepthMask(pass == RoomDepth::write ? GL_TRUE : GL_FALSE);
         for (const auto& mesh : stage.room.meshes) {
-            if (mesh.transparent || mesh.depth != pass) { continue; }
+            if (mesh.transparent || mesh.depth != pass || !meshVisible(mesh, charactersVisible, stage.removeMobs)) { continue; }
             if (mesh.doubleSided) { glDisable(GL_CULL_FACE); } else { glEnable(GL_CULL_FACE); }
             glBindTexture(GL_TEXTURE_2D, stage.roomTexture(mesh.texture));
             glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT,
@@ -221,7 +221,7 @@ void drawStage(GLContext& c, GLTarget& t, Stage& stage,
     };
     std::vector<Item> items;
     for (size_t i = 0; i < stage.room.meshes.size(); ++i)
-        if (stage.room.meshes[i].transparent)
+        if (stage.room.meshes[i].transparent && meshVisible(stage.room.meshes[i], charactersVisible, stage.removeMobs))
             items.push_back({0, depthOf(stage.room.meshes[i].center), (int)i, Kind::Card, (int)i});
     if (charactersVisible)
         for (size_t i = 0; i < stage.residents.size(); ++i)

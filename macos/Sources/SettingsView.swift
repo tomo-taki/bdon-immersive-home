@@ -20,6 +20,7 @@ final class SettingsNav: ObservableObject {
     /// Option pills that open a choice panel (only one open at a time).
     enum Option {
         case characters
+        case removeMobs
         case parallax
         case lockScreen
         case native
@@ -66,7 +67,7 @@ struct SettingsView: View {
         }
         .frame(width: SettingsWindowController.width)
         .frame(minHeight: 560)
-        .background(GameBackdrop(image: settings.spot.flatMap { SpotCatalog.thumbnail(for: $0, characters: settings.showCharacters) }))
+        .background(GameBackdrop(image: settings.spot.flatMap { SpotCatalog.thumbnail(for: $0, characters: settings.showCharacters, removeMobs: settings.removeMobs) }))
         .environment(\.colorScheme, .dark)
     }
 
@@ -162,7 +163,7 @@ struct SettingsView: View {
     private func tile(_ spot: Spot) -> some View {
         let current = spot.id == settings.spotId
         let mark: SpotTile.Mark = settings.shuffle ? (settings.inPool(spot) ? .pooled : .unpooled) : (current ? .selected : .none)
-        return SpotTile(spot: spot, mark: mark, current: current, showCharacters: settings.showCharacters) {
+        return SpotTile(spot: spot, mark: mark, current: current, showCharacters: settings.showCharacters, removeMobs: settings.removeMobs) {
             if settings.shuffle {
                 settings.togglePool(spot)
             } else {
@@ -192,6 +193,7 @@ struct SettingsView: View {
                     switch nav.section {
                     case .display:
                         onOffPill(.characters, "캐릭터 표시", $settings.showCharacters)
+                        onOffPill(.removeMobs, "모브 제거", $settings.removeMobs)
                         parallaxPill
                         lockScreenPill
                         nativePill
@@ -327,6 +329,7 @@ struct SettingsView: View {
         switch nav.section {
         case .display:
             settings.showCharacters = true
+            settings.removeMobs = false
             settings.cursorParallax = true
             settings.lockScreen = true
             settings.wallpaperMode = .desktop
@@ -351,6 +354,7 @@ private struct SpotTile: View {
     let mark: Mark
     let current: Bool
     let showCharacters: Bool
+    let removeMobs: Bool
     let action: () -> Void
 
     private var highlighted: Bool { mark == .selected || mark == .pooled }
@@ -400,7 +404,7 @@ private struct SpotTile: View {
     }
 
     @ViewBuilder private var thumbnail: some View {
-        if let image = SpotCatalog.thumbnail(for: spot, characters: showCharacters) {
+        if let image = SpotCatalog.thumbnail(for: spot, characters: showCharacters, removeMobs: removeMobs) {
             Image(nsImage: image).resizable()
         } else {
             Rectangle().fill(Color.secondary.opacity(0.2))

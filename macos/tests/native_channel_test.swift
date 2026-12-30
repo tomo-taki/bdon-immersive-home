@@ -10,7 +10,9 @@ private enum ChannelTest {
         let provider = "test.bdon." + UUID().uuidString
         let sender = NativeSceneChannel(provider: provider, directory: directory)
         let receiver = NativeSceneChannel(provider: provider, directory: directory)
-        let wanted = NativeScene(spot: "20010", characters: false, hidden: ["anon"], parallax: false)
+        let legacy = try JSONDecoder().decode(NativeScene.self, from: Data(#"{"spot":"20010","characters":true,"hidden":[],"parallax":true,"diagnostics":false}"#.utf8))
+        precondition(legacy.removeMobs == nil, "legacy config should default to mobs visible")
+        let wanted = NativeScene(spot: "20010", characters: false, hidden: ["anon"], parallax: false, removeMobs: true)
         var received: NativeScene?
         let observer = receiver.observe { received = $0 }
         defer { DistributedNotificationCenter.default().removeObserver(observer) }

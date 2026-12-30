@@ -40,7 +40,8 @@ final class NativeWallpaper: ObservableObject {
         let scene = NativeScene(spot: settings.spotId, characters: settings.showCharacters,
                                 hidden: settings.spot.map { settings.easterEgg.hiddenMembers(in: $0) } ?? [],
                                 parallax: settings.cursorEnabled,
-                                diagnostics: ProcessInfo.processInfo.environment["BDON_NATIVE_TEST"] == "1")
+                                diagnostics: ProcessInfo.processInfo.environment["BDON_NATIVE_TEST"] == "1",
+                                removeMobs: settings.removeMobs)
         if mode == .integrated, scene == applied, state == .active { return }
         if mode == .desktop, state == .desktop, initialized { return }
         let operation: NativeStoreDriver.Operation = applied != nil && state == .active ? .update : .activate

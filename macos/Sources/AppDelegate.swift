@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var statusItem: NSStatusItem?
     private var currentItem: NSMenuItem?
     private var charactersItem: NSMenuItem?
+    private var removeMobsItem: NSMenuItem?
     private var parallaxItem: NSMenuItem?
     private var shuffleItem: NSMenuItem?
     private var loginItem: NSMenuItem?
@@ -55,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let characters = menu.addItem(withTitle: "캐릭터 표시", action: #selector(toggleCharacters), keyEquivalent: "")
         characters.target = self
         charactersItem = characters
+        let mobs = menu.addItem(withTitle: "모브 제거", action: #selector(toggleMobs), keyEquivalent: "")
+        mobs.target = self
+        removeMobsItem = mobs
 
         let parallax = menu.addItem(withTitle: "커서 따라 시점 이동", action: #selector(toggleParallax), keyEquivalent: "")
         parallax.target = self
@@ -94,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func refreshMenu() {
         currentItem?.title = settings.spot.map { "\($0.band) · \($0.name)" } ?? "배경 없음"
         charactersItem?.state = settings.showCharacters ? .on : .off
+        removeMobsItem?.state = settings.removeMobs ? .on : .off
         parallaxItem?.state = settings.cursorEnabled ? .on : .off
         parallaxItem?.isEnabled = settings.cursorSupport == .available
         parallaxItem?.toolTip = settings.cursorSupport.explanation
@@ -135,6 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func toggleCharacters() {
         settings.showCharacters.toggle()
     }
+
+    @objc private func toggleMobs() { settings.removeMobs.toggle() }
 
     @objc private func toggleParallax() {
         guard settings.cursorSupport == .available else { return }

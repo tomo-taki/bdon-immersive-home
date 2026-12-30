@@ -52,13 +52,13 @@ enum SpotCatalog {
 
     /// Thumbnail with or without characters (`<id>.jpg` / `<id>_bg.jpg`).
     /// Cached: the settings grid asks for all 39 on every redraw.
-    static func thumbnail(for spot: Spot, characters: Bool) -> NSImage? {
-        let key = "\(spot.id)-\(characters)" as NSString
+    static func thumbnail(for spot: Spot, characters: Bool, removeMobs: Bool = false) -> NSImage? {
+        let key = "\(spot.id)-\(characters)-\(removeMobs)" as NSString
         if let cached = thumbnails.object(forKey: key) {
             return cached
         }
         guard let dir = dataRoot?.appendingPathComponent("thumbs") else { return nil }
-        let preferred = dir.appendingPathComponent(characters ? "\(spot.id).jpg" : "\(spot.id)_bg.jpg")
+        let preferred = dir.appendingPathComponent(!characters ? "\(spot.id)_bg.jpg" : removeMobs ? "\(spot.id)_nomob.jpg" : "\(spot.id).jpg")
         let fallback = dir.appendingPathComponent("\(spot.id).jpg")
         guard let image = NSImage(contentsOf: preferred) ?? NSImage(contentsOf: fallback) else { return nil }
         thumbnails.setObject(image, forKey: key)

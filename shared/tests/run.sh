@@ -35,3 +35,6 @@ swiftc "$REPO/macos/Sources/Render/Math.swift" "$REPO/macos/Sources/Render/Spot.
 
 "$CXX" -std=c++17 -O2 "$HERE/frame_test.cpp" -o "$TMP/frame_test"
 "$TMP/frame_test"
+
+"$CXX" -std=c++17 -O2 -I "$REPO/shared/third_party" "$HERE/room_mob_test.cpp" -o "$TMP/room_mob_test"
+"$TMP/room_mob_test" "$SPOTS"

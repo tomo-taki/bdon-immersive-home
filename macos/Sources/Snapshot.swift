@@ -142,11 +142,12 @@ enum Snapshot {
         return (device, renderer, stage)
     }
 
-    static func render(to url: URL, size: CGSize, spot: Spot, characters: Bool, hidden: [String] = []) -> Bool {
+    static func render(to url: URL, size: CGSize, spot: Spot, characters: Bool, hidden: [String] = [], removeMobs: Bool = false) -> Bool {
         do {
             let started = Date()
             let (device, renderer, stage) = try prepare(spot)
             stage.charactersVisible = characters
+            stage.removeMobs = removeMobs
             stage.hiddenMembers = Set(hidden)
             let loadTime = Date().timeIntervalSince(started)
 

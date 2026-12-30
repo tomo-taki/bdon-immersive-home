@@ -16,6 +16,7 @@ struct RoomVertex {
 }
 
 struct RoomMesh {
+    let isMob: Bool
     let firstIndex: Int
     let indexCount: Int
     let alpha: RoomAlpha
@@ -49,6 +50,7 @@ enum GLBError: Error { case format(String) }
 private struct GLTF: Decodable {
     struct Scene: Decodable { let nodes: [Int]? }
     struct Node: Decodable {
+        let name: String?
         let children: [Int]?
         let mesh: Int?
         let matrix: [Float]?
@@ -282,10 +284,11 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
     }
 
     // A hidden node hides its whole subtree (three.js Object3D.visible).
-    func visit(_ index: Int, parent: Mat4) throws {
+    func visit(_ index: Int, parent: Mat4, parentMob: Bool = false) throws {
         if index < visible.count, !visible[index] { return }
         let node = gltf.nodes[index]
         let world = parent * localMatrix(node)
+        let isMob = parentMob || (node.name ?? "").lowercased().range(of: #"^(?:\d+_)?mob(?:_[a-z0-9]+)+$"#, options: .regularExpression) != nil
 
         if let meshIndex = node.mesh {
             for primitive in gltf.meshes[meshIndex].primitives {
@@ -316,14 +319,14 @@ func loadRoom(url: URL, root: Mat4, visible: [Bool], device: MTLDevice) throws -
                 let c = world * SIMD4((low + high) / 2, 1)
                 // glTF flips the front face for a transform with negative determinant.
                 let winding: MTLWinding = world.determinant < 0 ? .clockwise : .counterClockwise
-                room.meshes.append(RoomMesh(firstIndex: first, indexCount: local.count, alpha: alpha,
+                room.meshes.append(RoomMesh(isMob: isMob, firstIndex: first, indexCount: local.count, alpha: alpha,
                                             depth: material?.depth ?? .write,
                                             cutoff: material?.alphaCutoff ?? RoomAlpha.defaultCutoff, cull: material?.cull ?? .back,
                                             winding: winding, texture: texture, sampler: sampler, center: SIMD3(c.x, c.y, c.z)))
             }
         }
         for child in node.children ?? [] {
-            try visit(child, parent: world)
+            try visit(child, parent: world, parentMob: isMob)
         }
     }
 

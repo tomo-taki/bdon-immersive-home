@@ -79,6 +79,7 @@ public:
     void setCharactersVisible(bool v);
     void setHiddenMembers(const std::set<std::string>& m);
     bool charactersVisible = true;
+    bool removeMobs = false;
 
     // Advance animations; false when nothing changed (skip Present).
     bool advance(double delta, bool cameraMoving);

@@ -208,7 +208,7 @@ final class SpotRenderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
         // QA: NP_REVERSE=1 draws the opaque room back to front; any pixel that
         // changes is two surfaces sharing one depth (z-fighting).
-        let meshes = stage.room.meshes
+        let meshes = stage.room.meshes.filter { !$0.isMob || (stage.charactersVisible && !stage.removeMobs) }
         let opaque = meshes.filter { $0.alpha != .blend && $0.depth == .write }
         for mesh in QA.reverse ? opaque.reversed() : opaque {
             drawRoom(mesh, indices: stage.roomIndices, encoder: encoder)

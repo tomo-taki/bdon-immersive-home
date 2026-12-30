@@ -20,5 +20,11 @@ for id in $ids; do
     for name in "$id" "${id}_bg"; do
         sips -s format jpeg -s formatOptions 82 "$TMP/$name.png" --out "$OUT/$name.jpg" >/dev/null
     done
+    case "$id" in
+        30010|40009)
+            BDON_REMOVE_MOBS=1 "$BIN" --snapshot "$TMP/${id}_nomob.png" 1280 720 "$id" 1 >/dev/null
+            sips -s format jpeg -s formatOptions 82 "$TMP/${id}_nomob.png" --out "$OUT/${id}_nomob.jpg" >/dev/null
+            ;;
+    esac
 done
 echo "thumbnails: $(ls "$OUT" | wc -l | tr -d ' ') files in $OUT"

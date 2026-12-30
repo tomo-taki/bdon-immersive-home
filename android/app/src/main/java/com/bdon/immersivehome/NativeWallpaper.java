@@ -32,7 +32,7 @@ final class NativeWallpaper {
 
     /** Push a settings snapshot (spot dir "<room>/<id>", toggles, hidden members). */
     static native void nativeSetSettings(long handle, String spotDir, boolean showCharacters,
-                                         boolean parallax, String[] hiddenMembers);
+                                         boolean removeMobs, boolean parallax, String[] hiddenMembers);
 
     /** Name the next scene to pre-build while the current one is still shown
      *  (screen-on shuffle: eliminates the load hitch at the swap). */
@@ -44,5 +44,5 @@ final class NativeWallpaper {
 
     /** QA-only: render one spot offscreen to a PNG. Returns true on success. */
     static native boolean nativeSnapshot(String spotsDir, String spotDir, int w, int h,
-                                         boolean showCharacters, String outPath);
+                                         boolean showCharacters, boolean removeMobs, String outPath);
 }

@@ -25,6 +25,7 @@ const char* easterEggLabel(EasterEgg e);   // "토모타키 모드" / "아논소
 struct Settings {
     std::string spotId = "30001";
     bool showCharacters = true;
+    bool removeMobs = false;
     bool cursorParallax = true;
     bool shuffle = false;
     std::set<std::string> shufflePool;   // empty on first run -> filled with all ids

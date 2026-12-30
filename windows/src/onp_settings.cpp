@@ -129,6 +129,7 @@ void Settings::load() {
         json j = json::parse(ss.str());
         spotId = j.value("spotId", spotId);
         showCharacters = j.value("showCharacters", showCharacters);
+        removeMobs = j.value("removeMobs", removeMobs);
         cursorParallax = j.value("cursorParallax", cursorParallax);
         shuffle = j.value("shuffle", shuffle);
         if (j.contains("shufflePool"))
@@ -144,6 +145,7 @@ void Settings::save() const {
     json j;
     j["spotId"] = spotId;
     j["showCharacters"] = showCharacters;
+    j["removeMobs"] = removeMobs;
     j["cursorParallax"] = cursorParallax;
     j["shuffle"] = shuffle;
     j["shufflePool"] = std::vector<std::string>(shufflePool.begin(), shufflePool.end());

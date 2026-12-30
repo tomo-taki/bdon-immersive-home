@@ -186,6 +186,7 @@ final class NativeSession {
                   let spot = SpotCatalog.spot(id: scene.spot) else { throw CocoaError(.fileReadNoSuchFile) }
             stage = try SpotStage(spotsDir: root, dir: spot.dir, device: device)
             stage.charactersVisible = scene.characters
+            stage.removeMobs = scene.removeMobs ?? false
             stage.hiddenMembers = Set(scene.hidden)
             last = CACurrentMediaTime()
         }
@@ -194,6 +195,7 @@ final class NativeSession {
 
         func configure(_ scene: NativeScene) {
             if stage.charactersVisible != scene.characters { stage.charactersVisible = scene.characters }
+            if stage.removeMobs != (scene.removeMobs ?? false) { stage.removeMobs = scene.removeMobs ?? false }
             if stage.hiddenMembers != Set(scene.hidden) { stage.hiddenMembers = Set(scene.hidden) }
             resume()
         }

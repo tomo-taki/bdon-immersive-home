@@ -17,6 +17,8 @@ def run_case(root, changed):
     tools.mkdir(parents=True)
     finish = tools / "finish_spots.sh"
     shutil.copy(ROOT / "tools/spots/finish_spots.sh", finish)
+    # The finish step also applies cover overrides; they are unrelated to cache invalidation.
+    (tools / "cover_overrides.py").write_text("# no-op for isolated fixture\n")
     builder = tools / "build_spot.py"
     builder.write_text("from pathlib import Path\nPath('rebuilt').write_text('yes')\n")
     for path in (builder, tools / "studio_table.py", tools / "office_table.py"):

@@ -188,7 +188,6 @@ if [ -d "$THUMB_SRC" ]; then
   mkdir -p "$STAGE/assets/thumbs"
   for f in "$THUMB_SRC"/*.jpg; do
     base="$(basename "$f")"
-    case "$base" in *_bg.jpg) continue;; esac   # ship only the with-characters thumb
     # sips resize longest edge to 400px + re-encode JPEG q80 (both host tools)
     sips -Z 400 -s format jpeg -s formatOptions 80 "$f" --out "$STAGE/assets/thumbs/$base" >/dev/null 2>&1
   done
